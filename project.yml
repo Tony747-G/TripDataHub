@@ -8,6 +8,9 @@ settings:
   configs:
     Debug:
       ENABLE_TESTABILITY: YES
+packages:
+  TripDataHubParser:
+    path: TripDataHubParser
 targets:
   TripDataHub:
     type: application
@@ -52,6 +55,7 @@ targets:
     # app had an empty build graph, so `xcodebuild archive` produced an .app with no PlugIns
     # directory and neither .appex was built, embedded or signed.
     dependencies:
+      - package: TripDataHubParser
       - target: TripDataShareActionExtension
         embed: true
         codeSign: true

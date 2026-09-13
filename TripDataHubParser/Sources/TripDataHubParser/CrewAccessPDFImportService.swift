@@ -4,64 +4,62 @@ import os
 
 private let logger = Logger(subsystem: "com.sfune.TripDataHub", category: "Import")
 
-protocol CrewAccessPDFImportServiceProtocol: Sendable {
+public protocol CrewAccessPDFImportServiceProtocol: Sendable {
     func analyzeTrip(pdfData: Data, sourceFileName: String?) -> CrewAccessImportDraft
 }
 
-struct CrewAccessImportDraft {
-    let sourceFileName: String?
-    let tripId: String
-    let tripDate: String
-    let parsedSchedule: PayPeriodSchedule?
-    let jsonPayload: CrewAccessTripJSON?
-    let warnings: [ImportWarning]
-    let errors: [ImportErrorItem]
-    let rawExtractStats: RawExtractStats
+public struct CrewAccessImportDraft {
+    public let sourceFileName: String?
+    public let tripId: String
+    public let tripDate: String
+    public let parsedSchedule: PayPeriodSchedule?
+    public let jsonPayload: CrewAccessTripJSON?
+    public let warnings: [ImportWarning]
+    public let errors: [ImportErrorItem]
+    public let rawExtractStats: RawExtractStats
+
+    public init(
+        sourceFileName: String?,
+        tripId: String,
+        tripDate: String,
+        parsedSchedule: PayPeriodSchedule?,
+        jsonPayload: CrewAccessTripJSON?,
+        warnings: [ImportWarning],
+        errors: [ImportErrorItem],
+        rawExtractStats: RawExtractStats
+    ) {
+        self.sourceFileName = sourceFileName
+        self.tripId = tripId
+        self.tripDate = tripDate
+        self.parsedSchedule = parsedSchedule
+        self.jsonPayload = jsonPayload
+        self.warnings = warnings
+        self.errors = errors
+        self.rawExtractStats = rawExtractStats
+    }
 }
 
-enum CrewAccessTripLegCountValidator {
-    static let minimumValidLegCount = 2
+public enum CrewAccessTripLegCountValidator {
+    public static let minimumValidLegCount = 2
 
-    static func isValid(legCount: Int) -> Bool {
+    public static func isValid(legCount: Int) -> Bool {
         legCount >= minimumValidLegCount
     }
 }
 
-enum CrewAccessPDFImportResult: Equatable {
-    case previewReady
-    case incompleteTrip
-    case rejected
-}
+public struct RawExtractStats {
+    public let pageCount: Int
+    public let characterCount: Int
+    public let lineCount: Int
 
-struct PendingImport: Identifiable {
-    let id: UUID
-    let source: PendingImportSource
-    let sourceFileName: String?
-    let tripId: String
-    let tripDate: String
-    let parsedSchedule: PayPeriodSchedule?
-    let jsonPayload: CrewAccessTripJSON?
-    let warnings: [ImportWarning]
-    let errors: [ImportErrorItem]
-    let createdAt: Date
-    let rawExtractStats: RawExtractStats
-
-    var canConfirm: Bool {
-        errors.isEmpty && parsedSchedule != nil && jsonPayload != nil
+    public init(pageCount: Int, characterCount: Int, lineCount: Int) {
+        self.pageCount = pageCount
+        self.characterCount = characterCount
+        self.lineCount = lineCount
     }
 }
 
-enum PendingImportSource: String {
-    case crewAccessPDF = "crewaccess-pdf"
-}
-
-struct RawExtractStats {
-    let pageCount: Int
-    let characterCount: Int
-    let lineCount: Int
-}
-
-enum ImportErrorCode: String {
+public enum ImportErrorCode: String {
     case pdfTextEmpty
     case schemaMismatch
     case missingRequiredFields
@@ -71,21 +69,27 @@ enum ImportErrorCode: String {
     case actualTimeInvalid
 }
 
-struct ImportErrorItem: Identifiable {
-    let id = UUID()
-    let code: ImportErrorCode
-    let message: String
-    let remediation: String
+public struct ImportErrorItem: Identifiable {
+    public let id = UUID()
+    public let code: ImportErrorCode
+    public let message: String
+    public let remediation: String
+
+    public init(code: ImportErrorCode, message: String, remediation: String) {
+        self.code = code
+        self.message = message
+        self.remediation = remediation
+    }
 }
 
-enum ImportWarningCode: String {
+public enum ImportWarningCode: String {
     case unknownIata
     case unknownTz
     case partialLegParseFailed
     case lowConfidence
     case dstBoundaryCrossing
 
-    var displayTitle: String {
+    public var displayTitle: String {
         switch self {
         case .unknownIata:
             return "Unknown airport code"
@@ -100,7 +104,7 @@ enum ImportWarningCode: String {
         }
     }
 
-    var displayGuidance: String {
+    public var displayGuidance: String {
         switch self {
         case .unknownIata, .unknownTz:
             return "Check the affected airport and add a timezone override if needed."
@@ -114,30 +118,35 @@ enum ImportWarningCode: String {
     }
 }
 
-struct ImportWarning: Identifiable {
-    let id = UUID()
-    let code: ImportWarningCode
-    let message: String
+public struct ImportWarning: Identifiable {
+    public let id = UUID()
+    public let code: ImportWarningCode
+    public let message: String
+
+    public init(code: ImportWarningCode, message: String) {
+        self.code = code
+        self.message = message
+    }
 }
 
-struct CrewAccessTripJSON: Codable, Equatable, Sendable {
-    let schemaVersion: Int
-    let source: String
-    let sourceVersion: String
-    let mappingVersion: String
-    let generatedAt: String
-    let pdfCreatedUtc: String?
-    let tripId: String
-    let tripInformationDate: String
-    let creditTime: String?
-    let tripDays: String?
-    let tafb: String?
-    let dutyTotals: [String]
-    let hotelDetails: [String]
-    let crew: [CrewAccessCrewJSON]
-    let items: [CrewAccessTripItemJSON]
+public struct CrewAccessTripJSON: Codable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let source: String
+    public let sourceVersion: String
+    public let mappingVersion: String
+    public let generatedAt: String
+    public let pdfCreatedUtc: String?
+    public let tripId: String
+    public let tripInformationDate: String
+    public let creditTime: String?
+    public let tripDays: String?
+    public let tafb: String?
+    public let dutyTotals: [String]
+    public let hotelDetails: [String]
+    public let crew: [CrewAccessCrewJSON]
+    public let items: [CrewAccessTripItemJSON]
 
-    init(
+    public init(
         schemaVersion: Int,
         source: String,
         sourceVersion: String,
@@ -172,39 +181,39 @@ struct CrewAccessTripJSON: Codable, Equatable, Sendable {
     }
 }
 
-struct CrewAccessTripItemJSON: Codable, Equatable, Sendable {
-    let sequence: Int
-    let depAirport: String
-    let arrAirport: String
-    let deadhead: Bool
-    let flight: String
-    let startUtc: String
-    let endUtc: String
-    let startLocalDisplay: String
-    let endLocalDisplay: String
-    let originTz: String?
-    let destinationTz: String?
-    let timeDerivation: String
-    let aircraft: String
-    let block: String
+public struct CrewAccessTripItemJSON: Codable, Equatable, Sendable {
+    public let sequence: Int
+    public let depAirport: String
+    public let arrAirport: String
+    public let deadhead: Bool
+    public let flight: String
+    public let startUtc: String
+    public let endUtc: String
+    public let startLocalDisplay: String
+    public let endLocalDisplay: String
+    public let originTz: String?
+    public let destinationTz: String?
+    public let timeDerivation: String
+    public let aircraft: String
+    public let block: String
     // Scheduled / Actual times for LogTen CSV export
-    let stdUtc: String?       // Scheduled Time of Departure (UTC)
-    let staUtc: String?       // Scheduled Time of Arrival (UTC)
-    let atdUtc: String?       // Actual Time of Departure (UTC) — nil until actual data available
-    let ataUtc: String?       // Actual Time of Arrival (UTC)   — nil until actual data available
-    let tailNumber: String?   // Aircraft registration (e.g. N123UP)
-    let stableLegId: String?
-    let originalStdUtc: String?
-    let originalStaUtc: String?
-    let scheduledDepartureObservedAtUtc: String?
-    let scheduledArrivalObservedAtUtc: String?
-    let actualDepartureObservedAtUtc: String?
-    let actualArrivalObservedAtUtc: String?
-    let tripImportedAtUtc: String?
-    let actualsImportedAtUtc: String?
+    public let stdUtc: String?       // Scheduled Time of Departure (UTC)
+    public let staUtc: String?       // Scheduled Time of Arrival (UTC)
+    public let atdUtc: String?       // Actual Time of Departure (UTC) — nil until actual data available
+    public let ataUtc: String?       // Actual Time of Arrival (UTC)   — nil until actual data available
+    public let tailNumber: String?   // Aircraft registration (e.g. N123UP)
+    public let stableLegId: String?
+    public let originalStdUtc: String?
+    public let originalStaUtc: String?
+    public let scheduledDepartureObservedAtUtc: String?
+    public let scheduledArrivalObservedAtUtc: String?
+    public let actualDepartureObservedAtUtc: String?
+    public let actualArrivalObservedAtUtc: String?
+    public let tripImportedAtUtc: String?
+    public let actualsImportedAtUtc: String?
 
     // Memberwise initializer (required because custom Decodable init is defined below)
-    init(
+    public init(
         sequence: Int,
         depAirport: String,
         arrAirport: String,
@@ -265,7 +274,7 @@ struct CrewAccessTripItemJSON: Codable, Equatable, Sendable {
     }
 
     // Custom decoder for backward compatibility with JSON files that lack newer fields
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sequence          = try c.decode(Int.self,    forKey: .sequence)
         depAirport        = try c.decode(String.self, forKey: .depAirport)
@@ -298,13 +307,13 @@ struct CrewAccessTripItemJSON: Codable, Equatable, Sendable {
     }
 }
 
-enum CrewAccessActualTimeResolutionError: Error, Equatable, LocalizedError {
+public enum CrewAccessActualTimeResolutionError: Error, Equatable, LocalizedError {
     case invalidTime(String)
     case ambiguousDeparture(String)
     case ambiguousArrival(String)
     case arrivalBeforeDeparture
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case let .invalidTime(value):
             return "Actual UTC time \(value) is outside the supported HH:mm contract."
@@ -318,13 +327,13 @@ enum CrewAccessActualTimeResolutionError: Error, Equatable, LocalizedError {
     }
 }
 
-enum CrewAccessActualTimeResolver {
+public enum CrewAccessActualTimeResolver {
     private static let operationalWindow: TimeInterval = 12 * 60 * 60
 
     /// Resolves an ATD clock value against STD by evaluating the scheduled UTC date and its
     /// adjacent dates. A valid HH:mm always has a candidate no farther than 12 hours away; the
     /// exact 12-hour case is rejected because the preceding and following dates are equidistant.
-    static func departure(enteredHHMM: String, scheduledDepartureUTC: Date) throws -> Date {
+    public static func departure(enteredHHMM: String, scheduledDepartureUTC: Date) throws -> Date {
         try resolve(
             enteredHHMM: enteredHHMM,
             scheduledUTC: scheduledDepartureUTC,
@@ -333,7 +342,7 @@ enum CrewAccessActualTimeResolver {
     }
 
     /// ATA uses the same adjacent-date and ±12-hour rule as ATD, anchored to STA.
-    static func arrival(enteredHHMM: String, scheduledArrivalUTC: Date) throws -> Date {
+    public static func arrival(enteredHHMM: String, scheduledArrivalUTC: Date) throws -> Date {
         try resolve(
             enteredHHMM: enteredHHMM,
             scheduledUTC: scheduledArrivalUTC,
@@ -378,11 +387,18 @@ enum CrewAccessActualTimeResolver {
     }
 }
 
-struct CrewAccessCrewJSON: Codable, Equatable, Sendable {
-    let position: String
-    let seniority: String
-    let crewID: String
-    let name: String
+public struct CrewAccessCrewJSON: Codable, Equatable, Sendable {
+    public let position: String
+    public let seniority: String
+    public let crewID: String
+    public let name: String
+
+    public init(position: String, seniority: String, crewID: String, name: String) {
+        self.position = position
+        self.seniority = seniority
+        self.crewID = crewID
+        self.name = name
+    }
 }
 
 private struct ParsedLegRow {
@@ -401,8 +417,8 @@ private struct ParsedLegRow {
     let sourceLine: String
 }
 
-final class CrewAccessPDFImportService: CrewAccessPDFImportServiceProtocol {
-    static let parserVersion = "crewaccess-parser-1.0"
+public final class CrewAccessPDFImportService: CrewAccessPDFImportServiceProtocol {
+    public static let parserVersion = "crewaccess-parser-1.0"
 
     private static let tripDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -439,13 +455,13 @@ final class CrewAccessPDFImportService: CrewAccessPDFImportServiceProtocol {
     }()
 
     private let minTextCharacterThreshold = 120
-    private let tzResolver: IATATimeZoneResolving
+    private let tzResolver: any CrewAccessTimeZoneResolving
 
-    init(tzResolver: IATATimeZoneResolving = IATATimeZoneResolver.shared) {
+    public init(tzResolver: any CrewAccessTimeZoneResolving) {
         self.tzResolver = tzResolver
     }
 
-    func analyzeTrip(pdfData: Data, sourceFileName: String?) -> CrewAccessImportDraft {
+    public func analyzeTrip(pdfData: Data, sourceFileName: String?) -> CrewAccessImportDraft {
         // One logical timestamp for this TripDataHub import operation. Do not use the PDF Created
         // timestamp here: that records when CrewAccess observed/published the values.
         let importedAtUTCString = Self.isoUTCFormatter.string(from: Date())
@@ -782,7 +798,7 @@ final class CrewAccessPDFImportService: CrewAccessPDFImportServiceProtocol {
 
         let jsonPayload: CrewAccessTripJSON? = errors.isEmpty ? CrewAccessTripJSON(
             schemaVersion: 2,
-            source: PendingImportSource.crewAccessPDF.rawValue,
+            source: "crewaccess-pdf",
             sourceVersion: Self.parserVersion,
             mappingVersion: tzResolver.mappingVersion,
             generatedAt: importedAtUTCString,
@@ -822,7 +838,7 @@ final class CrewAccessPDFImportService: CrewAccessPDFImportServiceProtocol {
     /// `internal static` so the classification input can be tested directly instead of only
     /// through a full PDF parse. Returns nil when the footer is absent — a missing Created time is
     /// treated as "unknown", never fabricated.
-    static func extractPDFCreatedUTC(from lines: [String]) -> Date? {
+    public static func extractPDFCreatedUTC(from lines: [String]) -> Date? {
         guard let regex = pdfCreatedUTCRegex else { return nil }
         for line in lines {
             guard let match = regex.firstMatch(

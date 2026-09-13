@@ -2401,17 +2401,6 @@ final class FlightCountdownConversionAndBuilderTests: XCTestCase {
         XCTAssertEqual(diagnostics.entries.first?.fields["reason"], FlightCountdownLegExclusionReason.missingPlannedDeparture.rawValue)
     }
 
-    func test_T3_PDFDateRolloverIsIndependentOfDeviceTimezone() {
-        let original = NSTimeZone.default
-        defer { NSTimeZone.default = original }
-        var results: [String] = []
-        for identifier in ["America/Anchorage", "Asia/Seoul"] {
-            NSTimeZone.default = TimeZone(identifier: identifier)!
-            results.append(PDFTripParser.addDays(1, to: "31 Dec 2026"))
-        }
-        XCTAssertEqual(results, ["01 Jan 2027", "01 Jan 2027"])
-    }
-
     private func makeSchedule(legs: [TripLeg]) -> PayPeriodSchedule {
         PayPeriodSchedule(
             id: "PP26-07",

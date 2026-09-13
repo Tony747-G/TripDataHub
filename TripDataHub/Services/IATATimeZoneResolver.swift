@@ -1,6 +1,7 @@
 import Foundation
+import TripDataHubParser
 
-protocol IATATimeZoneResolving: AnyObject, Sendable {
+protocol IATATimeZoneResolving: CrewAccessTimeZoneResolving, AnyObject, Sendable {
     var mappingVersion: String { get }
     func resolve(_ iata: String) -> String?
     func airportName(_ iata: String) -> String?

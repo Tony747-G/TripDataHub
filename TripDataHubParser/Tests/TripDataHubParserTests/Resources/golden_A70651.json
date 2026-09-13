@@ -1,0 +1,98 @@
+{
+  "creditTime" : "31:20",
+  "crew" : [
+    {
+      "crewID" : "00007793942",
+      "name" : "Funeno Satoshi",
+      "position" : "F\/O",
+      "seniority" : "2752"
+    }
+  ],
+  "dutyTotals" : [
+    "Duty totals Time: 8:05 Block: 6:05 Rest: 25:40",
+    "Duty totals Time: 15:42 Block: 13:42 Rest: 59:30",
+    "Duty totals Time: 8:33 Block: 0:00 Rest:"
+  ],
+  "generatedAt" : "2026-03-06T02:42:09Z",
+  "hotelDetails" : [
+    "Hotel details Status: BOOKED Hotel: Galt House 502-589-5200 Hotel Transport: Galt House 502-568-3475",
+    "Hotel details Status: BOOKED Hotel: Hilton Narita UPS Only 011-81-476-331-121 Hotel Transport:"
+  ],
+  "items" : [
+    {
+      "aircraft" : "747",
+      "arrAirport" : "SDF",
+      "block" : "06:05",
+      "deadhead" : false,
+      "depAirport" : "ANC",
+      "destinationTz" : "America\/Kentucky\/Louisville",
+      "endLocalDisplay" : "2026-02-26 00:58",
+      "endUtc" : "2026-02-26T05:58:00Z",
+      "flight" : "5X063",
+      "originTz" : "America\/Anchorage",
+      "originalStaUtc" : "2026-02-26T05:58:00Z",
+      "originalStdUtc" : "2026-02-25T23:53:00Z",
+      "scheduledArrivalObservedAtUtc" : "2026-02-21T05:09:00Z",
+      "scheduledDepartureObservedAtUtc" : "2026-02-21T05:09:00Z",
+      "sequence" : 1,
+      "staUtc" : "2026-02-26T05:58:00Z",
+      "startLocalDisplay" : "2026-02-25 14:53",
+      "startUtc" : "2026-02-25T23:53:00Z",
+      "stdUtc" : "2026-02-25T23:53:00Z",
+      "timeDerivation" : "from_utc"
+    },
+    {
+      "aircraft" : "747",
+      "arrAirport" : "NRT",
+      "block" : "13:42",
+      "deadhead" : false,
+      "depAirport" : "SDF",
+      "destinationTz" : "Asia\/Tokyo",
+      "endLocalDisplay" : "2026-02-28 08:20",
+      "endUtc" : "2026-02-27T23:20:00Z",
+      "flight" : "5X108",
+      "originTz" : "America\/Kentucky\/Louisville",
+      "originalStaUtc" : "2026-02-27T23:20:00Z",
+      "originalStdUtc" : "2026-02-27T09:38:00Z",
+      "scheduledArrivalObservedAtUtc" : "2026-02-21T05:09:00Z",
+      "scheduledDepartureObservedAtUtc" : "2026-02-21T05:09:00Z",
+      "sequence" : 3,
+      "staUtc" : "2026-02-27T23:20:00Z",
+      "startLocalDisplay" : "2026-02-27 04:38",
+      "startUtc" : "2026-02-27T09:38:00Z",
+      "stdUtc" : "2026-02-27T09:38:00Z",
+      "timeDerivation" : "from_utc"
+    },
+    {
+      "aircraft" : "747",
+      "arrAirport" : "ANC",
+      "block" : "06:33",
+      "deadhead" : true,
+      "depAirport" : "NRT",
+      "destinationTz" : "America\/Anchorage",
+      "endLocalDisplay" : "2026-03-02 10:23",
+      "endUtc" : "2026-03-02T19:23:00Z",
+      "flight" : "5X109",
+      "originTz" : "Asia\/Tokyo",
+      "originalStaUtc" : "2026-03-02T19:23:00Z",
+      "originalStdUtc" : "2026-03-02T12:50:00Z",
+      "scheduledArrivalObservedAtUtc" : "2026-02-21T05:09:00Z",
+      "scheduledDepartureObservedAtUtc" : "2026-02-21T05:09:00Z",
+      "sequence" : 6,
+      "staUtc" : "2026-03-02T19:23:00Z",
+      "startLocalDisplay" : "2026-03-02 21:50",
+      "startUtc" : "2026-03-02T12:50:00Z",
+      "stdUtc" : "2026-03-02T12:50:00Z",
+      "timeDerivation" : "from_utc"
+    }
+  ],
+  "mappingVersion" : "iata-tz-2026-06-09+u0",
+  "pdfCreatedUtc" : "2026-02-21T05:09:00Z",
+  "schemaVersion" : 2,
+  "source" : "crewaccess-pdf",
+  "sourceVersion" : "crewaccess-parser-1.0",
+  "tafb" : "117:30",
+  "tripDays" : "6",
+  "tripId" : "A70651",
+  "tripInformationDate" : "25Feb2026"
+}
