@@ -920,7 +920,7 @@ public final class CrewAccessPDFImportService: CrewAccessPDFImportServiceProtoco
             errors: errors,
             rawExtractStats: rawExtractStats
         )
-        logger.info("[Import] analyzeTrip result tripId=\(draft.tripId, privacy: .private) tripDate=\(draft.tripDate, privacy: .public) legs=\(draft.parsedSchedule?.legs.count ?? 0, privacy: .public) errors=\(draft.errors.count, privacy: .public) warnings=\(draft.warnings.count, privacy: .public)")
+        logger.info("[Import] analyzeTrip result legs=\(draft.parsedSchedule?.legs.count ?? 0, privacy: .public) errors=\(draft.errors.count, privacy: .public) warnings=\(draft.warnings.count, privacy: .public)")
         return draft
     }
 
