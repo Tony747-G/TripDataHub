@@ -384,6 +384,160 @@ final class ImportPreviewPresentationPolicyTests: XCTestCase {
         )
     }
 
+    func test_M2A_rootOwnsPreviewWhenNoModalIsActive() {
+        let pendingID = UUID()
+
+        XCTAssertEqual(
+            ImportPreviewPresentationPolicy.owner(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                settingsIsPresented: false
+            ),
+            .root
+        )
+        XCTAssertTrue(
+            ImportPreviewPresentationPolicy.externalPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                settingsIsPresented: false
+            )
+        )
+    }
+
+    func test_M2A_settingsOwnsPreviewAndRootStandsDownWhileSettingsIsActive() {
+        let pendingID = UUID()
+
+        XCTAssertEqual(
+            ImportPreviewPresentationPolicy.owner(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                settingsIsPresented: true
+            ),
+            .settings
+        )
+        XCTAssertTrue(
+            ImportPreviewPresentationPolicy.settingsPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                loginIsPresented: false
+            )
+        )
+        XCTAssertFalse(
+            ImportPreviewPresentationPolicy.externalPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                settingsIsPresented: true
+            )
+        )
+    }
+
+    func test_M2A_browserHasPriorityOverSettingsAndRoot() {
+        let pendingID = UUID()
+
+        XCTAssertEqual(
+            ImportPreviewPresentationPolicy.owner(
+                pendingImportID: pendingID,
+                browserIsPresented: true,
+                settingsIsPresented: true
+            ),
+            .browser
+        )
+        XCTAssertTrue(
+            ImportPreviewPresentationPolicy.browserPreviewIsPresented(
+                pendingImportID: pendingID,
+                presentsImportPreview: true
+            )
+        )
+        XCTAssertFalse(
+            ImportPreviewPresentationPolicy.settingsPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: true,
+                loginIsPresented: false
+            )
+        )
+        XCTAssertFalse(
+            ImportPreviewPresentationPolicy.externalPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: true,
+                settingsIsPresented: true
+            )
+        )
+    }
+
+    func test_M2A_settingsPreviewWaitsForNestedLoginWithoutDiscardingPendingImport() {
+        let pendingID = UUID()
+
+        XCTAssertNil(
+            ImportPreviewPresentationPolicy.owner(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                settingsIsPresented: true,
+                settingsLoginIsPresented: true
+            )
+        )
+        XCTAssertFalse(
+            ImportPreviewPresentationPolicy.settingsPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                loginIsPresented: true
+            )
+        )
+        XCTAssertTrue(
+            ImportPreviewPresentationPolicy.settingsPreviewIsPresented(
+                pendingImportID: pendingID,
+                browserIsPresented: false,
+                loginIsPresented: false
+            )
+        )
+    }
+
+    func test_M2A_iPhoneAndIPadUseTheSameSettingsOwnershipPolicy() throws {
+        let projectRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let rootSource = try String(
+            contentsOf: projectRoot.appendingPathComponent("TripDataHub/Views/RootTabView.swift"),
+            encoding: .utf8
+        )
+        let iPadSource = try String(
+            contentsOf: projectRoot.appendingPathComponent("TripDataHub/Views/iPad/iPadOperationalWorkspaceView.swift"),
+            encoding: .utf8
+        )
+        let settingsSource = try String(
+            contentsOf: projectRoot.appendingPathComponent("TripDataHub/Views/SettingsTabView.swift"),
+            encoding: .utf8
+        )
+
+        for source in [rootSource, iPadSource] {
+            XCTAssertTrue(source.contains("settingsIsPresented: showingSettings"))
+            XCTAssertTrue(source.contains("SettingsTabView(browserIsPresented: showingBrowser)"))
+        }
+        XCTAssertTrue(settingsSource.contains("ImportPreviewPresentationPolicy.settingsPreviewIsPresented"))
+        XCTAssertTrue(settingsSource.contains("NavigationStack {\n                ImportPreviewView()"))
+    }
+
+    func test_M2A_inboxPreviewRemainsCloseOnlyAndUsesDiscardPath() throws {
+        XCTAssertTrue(ImportPreviewActionPolicy.isPreviewOnly(.tdhExportInbox))
+        XCTAssertFalse(
+            ImportPreviewActionPolicy.canPresentReplacementConfirmation(
+                source: .tdhExportInbox,
+                replacementCount: 1
+            )
+        )
+
+        let projectRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: projectRoot.appendingPathComponent("TripDataHub/Views/ImportPreviewView.swift"),
+            encoding: .utf8
+        )
+        let previewOnlyBranch = try XCTUnwrap(source.range(of: "if isPreviewOnly"))
+        let actionBarBranch = try XCTUnwrap(source.range(of: "} else {", range: previewOnlyBranch.upperBound..<source.endIndex))
+        let closeOnlySource = String(source[previewOnlyBranch.lowerBound..<actionBarBranch.lowerBound])
+
+        XCTAssertTrue(closeOnlySource.contains("ImportPreviewCloseBar"))
+        XCTAssertTrue(closeOnlySource.contains("await viewModel.discardPendingImport()"))
+        XCTAssertFalse(closeOnlySource.contains("ImportPreviewActionBar"))
+        XCTAssertFalse(closeOnlySource.contains("confirmPendingImport"))
+    }
+
     private func previewLeg(
         sequence: Int,
         from departureAirport: String,

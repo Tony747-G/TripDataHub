@@ -1,12 +1,12 @@
 import Foundation
 
-enum ImportFingerprintLedgerState: String, Codable, Equatable {
+enum ImportFingerprintLedgerState: String, Codable, Equatable, Sendable {
     case active
     case consumed
     case dismissed
 }
 
-enum ImportFingerprintClaimResult: Equatable {
+enum ImportFingerprintClaimResult: Equatable, Sendable {
     case accepted
     case suppressed(ImportFingerprintLedgerState)
 }
@@ -108,6 +108,17 @@ final class ImportFingerprintLedger: @unchecked Sendable {
         entries.removeValue(forKey: fingerprint)
         persist()
     }
+
+#if DEBUG
+    /// Removes only the named suppression entry for deterministic Development inbox validation.
+    /// Production delivery and dismissal semantics never call or compile this helper.
+    func debugResetSuppression(for fingerprint: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeValue(forKey: fingerprint)
+        persist()
+    }
+#endif
 
     private func transition(_ fingerprint: String, to state: ImportFingerprintLedgerState) {
         lock.lock()

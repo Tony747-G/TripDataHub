@@ -65,6 +65,7 @@
 		8A6763FD9E2EE3410248A68C /* DeviceScheduleCloudKitServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947E8F6FB100BB0AED4967CD /* DeviceScheduleCloudKitServiceTests.swift */; };
 		8A8AE8601AA16184A71F3BFC /* ImportFingerprintLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 017B59184D43560660A043DF /* ImportFingerprintLedgerTests.swift */; };
 		8F0A778FC8EAC5141D59846B /* CrewAccessInProgressTripReimportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CB4D97AB3709D6CD123B043 /* CrewAccessInProgressTripReimportTests.swift */; };
+		942D97EE018216611A377804 /* TDHExportInboxValidatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 068357278E2496A42E94EEB8 /* TDHExportInboxValidatorTests.swift */; };
 		94D6405C334A97CF691121BA /* TripDataCountdownWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C08E1E529B18BA244811A48 /* TripDataCountdownWidget.swift */; };
 		9599AC8B5334199EAAC4FC49 /* FlightCountdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58EB09BC72A13BE9062573CC /* FlightCountdownTests.swift */; };
 		95B113CB364AA3060CA5D213 /* TimelineSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A53834B9B503F29F362404 /* TimelineSupport.swift */; };
@@ -75,7 +76,9 @@
 		9A440A2F395319BE8FFF8DDC /* ExpandableFloatingMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2084526B8C403A2D265F80 /* ExpandableFloatingMenu.swift */; };
 		9D0A859BE373BD64930F62E3 /* ProfileCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E95348863D32C465BA74266C /* ProfileCard.swift */; };
 		9D9D1ED78A86A240050626A9 /* TripDataShareActionExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6DB6247591FD18389FEA8F71 /* TripDataShareActionExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		9E66E6026C7410D24E367933 /* TDHExportInboxCloudKitServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D5DEF9251835CC65A77F646 /* TDHExportInboxCloudKitServiceTests.swift */; };
 		A1D82A544C65FC9E6F2AB004 /* OpenTimeSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD991C2C233AF5AEE5AB9A42 /* OpenTimeSupport.swift */; };
+		A5F2186CDBF299BECCD351AE /* TDHExportInboxCloudKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBBFB8D38C686E9E3444EA57 /* TDHExportInboxCloudKitService.swift */; };
 		A77C14C3F302B68419884766 /* ProfileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF8832C44179DC33693CE0E /* ProfileModels.swift */; };
 		A85729274D2C798221687F76 /* ProfileCloudKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 883A25978F83383E8BB363A0 /* ProfileCloudKitService.swift */; };
 		AA3053B31E4AA910EDE9099F /* FlightOperationalState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367049451DCFD54BDE387B26 /* FlightOperationalState.swift */; };
@@ -91,6 +94,7 @@
 		CAAF487FE121E16E14A817A2 /* TripJSONExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC92941B770B36F5CA2CB758 /* TripJSONExportService.swift */; };
 		CABB746FF49354B5B9FB8445 /* MaterialIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9B6B161A74F14EA6BD7D4F1 /* MaterialIconView.swift */; };
 		CB8372AF342F61EBB9DAFEA0 /* TripDataCountdownWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2715723CFCA0583F75104EF1 /* TripDataCountdownWidgetExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		CC6CAD92C354084354DDD912 /* TDHExportInboxValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12B10E6D6B9A848C06EF46C7 /* TDHExportInboxValidator.swift */; };
 		CE0849FD7F7F3F22C65211EE /* ImportPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF695C0A628B417D70BF6664 /* ImportPreviewView.swift */; };
 		CE14183F65070B2295103E1C /* iPadTimelineSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F613274D8F1AD32132CC8601 /* iPadTimelineSidebarView.swift */; };
 		CEDCA270F7DC7D9A4FBA10CF /* TripJSONExportServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10B50A4E5115BBBBEFE5B8D8 /* TripJSONExportServiceTests.swift */; };
@@ -104,6 +108,7 @@
 		DC8A5853601DC74925B4908E /* TripBoardLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B56C7C114EB63B94E2C3ED4 /* TripBoardLoginView.swift */; };
 		DEA186B6F8256B4A0B01C291 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537DE7E0A39D9117D8B2DE33 /* AppViewModel.swift */; };
 		E1BDA32E3801BEDCB3C9A9E3 /* CrewAccessImportHelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C6A66B614D3A175C4E929D9 /* CrewAccessImportHelpView.swift */; };
+		E1E1642F21D5E34EE5F9CE5D /* TDHExportInboxCloudKitDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = E02028F552C03D4BAA0288A5 /* TDHExportInboxCloudKitDatabase.swift */; };
 		E523CAFDE61554494FEF76A0 /* ProfileSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DC289F484BCC26A5FB3F491 /* ProfileSyncTests.swift */; };
 		E60E5972A4C84425D3942CFD /* FriendScheduleMatchingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9148FEFD922511865B7B75D4 /* FriendScheduleMatchingTests.swift */; };
 		E72B7C0A1DA5134DAF4551D7 /* TripModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CD425A30028665C7AF3C26E /* TripModels.swift */; };
@@ -171,16 +176,20 @@
 		017B59184D43560660A043DF /* ImportFingerprintLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportFingerprintLedgerTests.swift; sourceTree = "<group>"; };
 		022B7246751D741B1792AE69 /* ScheduleTimelineRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleTimelineRendererView.swift; sourceTree = "<group>"; };
 		0280B0ED64CBF38F6C06B873 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		068357278E2496A42E94EEB8 /* TDHExportInboxValidatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxValidatorTests.swift; sourceTree = "<group>"; };
 		08FCE35D25E3208FFD755AF3 /* CrewAccessDeletionOutboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewAccessDeletionOutboxTests.swift; sourceTree = "<group>"; };
 		0E245B85CBF5B6A4E6E03E66 /* FriendScheduleStatusDot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendScheduleStatusDot.swift; sourceTree = "<group>"; };
 		0E58C37096DF95CCD2C96C0C /* ManualEventStartupRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualEventStartupRecoveryTests.swift; sourceTree = "<group>"; };
 		10B50A4E5115BBBBEFE5B8D8 /* TripJSONExportServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripJSONExportServiceTests.swift; sourceTree = "<group>"; };
-		13F6EFC17A823450FE7E3210 /* TripDataHubTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TripDataHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		12B10E6D6B9A848C06EF46C7 /* TDHExportInboxValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxValidator.swift; sourceTree = "<group>"; };
+		13F6EFC17A823450FE7E3210 /* TripDataHubTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TripDataHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		183D9455703A069B1219B1E0 /* SyncDiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDiagnosticsView.swift; sourceTree = "<group>"; };
+		1D5DEF9251835CC65A77F646 /* TDHExportInboxCloudKitServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxCloudKitServiceTests.swift; sourceTree = "<group>"; };
 		1FDA7EA4639BB0121DD6B803 /* ViewShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewShared.swift; sourceTree = "<group>"; };
+		209D3D177063F3E3896C2563 /* TripDataHubDevelopment.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TripDataHubDevelopment.entitlements; sourceTree = "<group>"; };
 		24F3AE1A0D7CD7D7B5816484 /* AdminSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminSections.swift; sourceTree = "<group>"; };
 		26F1CF972BCCEF2CFFA1D9B1 /* NextReportNotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextReportNotificationService.swift; sourceTree = "<group>"; };
-		2715723CFCA0583F75104EF1 /* TripDataCountdownWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TripDataCountdownWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2715723CFCA0583F75104EF1 /* TripDataCountdownWidgetExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = TripDataCountdownWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		27A6DE05081EABB2B72DF802 /* SyncDiagnosticsLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDiagnosticsLog.swift; sourceTree = "<group>"; };
 		27B3B19D320BB806C27D1D1C /* TripDataHub.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TripDataHub.entitlements; sourceTree = "<group>"; };
 		294D51ABEDC7BE8DE4F66EED /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
@@ -215,7 +224,7 @@
 		679580A304D5D28CA5D2DB52 /* DeviceScheduleCloudKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceScheduleCloudKitService.swift; sourceTree = "<group>"; };
 		6A68F1CA60D979239024EC8B /* TripDataHubParser */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TripDataHubParser; path = TripDataHubParser; sourceTree = SOURCE_ROOT; };
 		6C88DA509CD0B44A509CD2C8 /* FriendScheduleSyncHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendScheduleSyncHealth.swift; sourceTree = "<group>"; };
-		6DB6247591FD18389FEA8F71 /* TripDataShareActionExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TripDataShareActionExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		6DB6247591FD18389FEA8F71 /* TripDataShareActionExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = TripDataShareActionExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		6DD141C17FE03A5610C7CD39 /* FriendsSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsSupport.swift; sourceTree = "<group>"; };
 		6FA878543A7B3FFB0BC0D0E6 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		725719445A236E76E849AF2F /* FlightCountdownSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightCountdownSupport.swift; sourceTree = "<group>"; };
@@ -230,7 +239,7 @@
 		883A25978F83383E8BB363A0 /* ProfileCloudKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileCloudKitService.swift; sourceTree = "<group>"; };
 		88B5E9932D4ED582BB71316D /* DeviceScheduleModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceScheduleModels.swift; sourceTree = "<group>"; };
 		890162126747FE986AEDD30B /* FriendScheduleMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendScheduleMatching.swift; sourceTree = "<group>"; };
-		8A71866D79BF8FF757543B80 /* TripDataHubUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TripDataHubUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8A71866D79BF8FF757543B80 /* TripDataHubUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TripDataHubUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8CD425A30028665C7AF3C26E /* TripModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripModels.swift; sourceTree = "<group>"; };
 		8D4D53F3DC79EADA851A73C6 /* iPadBidPeriodCalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPadBidPeriodCalendarView.swift; sourceTree = "<group>"; };
 		906799561E65DB1AF44B2DE4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -264,6 +273,7 @@
 		C2C615E3B0D98F90EF0B9E71 /* GEMSVerificationCloudKitServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GEMSVerificationCloudKitServiceTests.swift; sourceTree = "<group>"; };
 		C871AF9A775473A14C814EE6 /* BidPeriodScheduleExportServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BidPeriodScheduleExportServiceTests.swift; sourceTree = "<group>"; };
 		CA43A088DA6CC56787500853 /* iPadWorkspaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPadWorkspaceModels.swift; sourceTree = "<group>"; };
+		CBBFB8D38C686E9E3444EA57 /* TDHExportInboxCloudKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxCloudKitService.swift; sourceTree = "<group>"; };
 		CC2084526B8C403A2D265F80 /* ExpandableFloatingMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandableFloatingMenu.swift; sourceTree = "<group>"; };
 		CD991C2C233AF5AEE5AB9A42 /* OpenTimeSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenTimeSupport.swift; sourceTree = "<group>"; };
 		D1A53834B9B503F29F362404 /* TimelineSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineSupport.swift; sourceTree = "<group>"; };
@@ -274,12 +284,13 @@
 		DC92941B770B36F5CA2CB758 /* TripJSONExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripJSONExportService.swift; sourceTree = "<group>"; };
 		DF695C0A628B417D70BF6664 /* ImportPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportPreviewView.swift; sourceTree = "<group>"; };
 		DFED1015D989CB5423AD5869 /* OperationalStateBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationalStateBuilder.swift; sourceTree = "<group>"; };
+		E02028F552C03D4BAA0288A5 /* TDHExportInboxCloudKitDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxCloudKitDatabase.swift; sourceTree = "<group>"; };
 		E70B14965EF8048E36881638 /* CrewAccessLegHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewAccessLegHistoryTests.swift; sourceTree = "<group>"; };
 		E95348863D32C465BA74266C /* ProfileCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileCard.swift; sourceTree = "<group>"; };
 		EABE1DFB8EE6CCCF77FB5717 /* ImportFileSniffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportFileSniffer.swift; sourceTree = "<group>"; };
 		EB93AA8DEFC3BFC3256EBA03 /* TripDataHubRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TripDataHubRelease.entitlements; sourceTree = "<group>"; };
 		F296CBE8F93999FB1DEC7623 /* CrewAccessParserAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewAccessParserAdapter.swift; sourceTree = "<group>"; };
-		F518C211127FA260E6247ED8 /* TripDataHub.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TripDataHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F518C211127FA260E6247ED8 /* TripDataHub.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TripDataHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F613274D8F1AD32132CC8601 /* iPadTimelineSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPadTimelineSidebarView.swift; sourceTree = "<group>"; };
 		F704B25EFA9967FD3C609BE4 /* AppViewModelDeviceSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModelDeviceSyncTests.swift; sourceTree = "<group>"; };
 		FA62E9D401CEECCAA308A707 /* GEMSVerificationCloudKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GEMSVerificationCloudKitService.swift; sourceTree = "<group>"; };
@@ -337,6 +348,7 @@
 				3E72BFB505AAA65912E222FA /* LaunchScreen.storyboard */,
 				27B3B19D320BB806C27D1D1C /* TripDataHub.entitlements */,
 				9BDD762619119C64ED70F521 /* TripDataHubApp.swift */,
+				209D3D177063F3E3896C2563 /* TripDataHubDevelopment.entitlements */,
 				EB93AA8DEFC3BFC3256EBA03 /* TripDataHubRelease.entitlements */,
 				E904C8310067C98AD7B34FC0 /* Models */,
 				BEB29902AE998E036232CA65 /* Resources */,
@@ -427,6 +439,9 @@
 				883A25978F83383E8BB363A0 /* ProfileCloudKitService.swift */,
 				55E5301B208661C3E2632FC7 /* ScheduleCacheService.swift */,
 				27A6DE05081EABB2B72DF802 /* SyncDiagnosticsLog.swift */,
+				E02028F552C03D4BAA0288A5 /* TDHExportInboxCloudKitDatabase.swift */,
+				CBBFB8D38C686E9E3444EA57 /* TDHExportInboxCloudKitService.swift */,
+				12B10E6D6B9A848C06EF46C7 /* TDHExportInboxValidator.swift */,
 				42BF7C6110CAC60779B38CC7 /* TripBoardAuthService.swift */,
 				3A4FD2E096CBF54B7899BF9A /* TripBoardSyncService.swift */,
 				DC92941B770B36F5CA2CB758 /* TripJSONExportService.swift */,
@@ -480,6 +495,8 @@
 				0E58C37096DF95CCD2C96C0C /* ManualEventStartupRecoveryTests.swift */,
 				819FCF962E2F8C300B558BA2 /* NextReportWindowBuilderTests.swift */,
 				2DC289F484BCC26A5FB3F491 /* ProfileSyncTests.swift */,
+				1D5DEF9251835CC65A77F646 /* TDHExportInboxCloudKitServiceTests.swift */,
+				068357278E2496A42E94EEB8 /* TDHExportInboxValidatorTests.swift */,
 				2AFBDD6FF3680C18CF5E78E3 /* TimelineFlightVisualStateTests.swift */,
 				10B50A4E5115BBBBEFE5B8D8 /* TripJSONExportServiceTests.swift */,
 				A1682DE701661661F9C87C7D /* TripScheduleSnapshotEncoderTests.swift */,
@@ -641,7 +658,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 2660;
+				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					06F2AF4905B951E2C0FF528F = {
 						DevelopmentTeam = 54WZM2U9MK;
@@ -655,11 +672,6 @@
 					629B3D6DDB789EA0AAE1A672 = {
 						DevelopmentTeam = 54WZM2U9MK;
 						ProvisioningStyle = Automatic;
-						SystemCapabilities = {
-							com.apple.WeatherKit = {
-								enabled = 1;
-							};
-						};
 					};
 					9CDD311DB999C310E3ADCC73 = {
 						DevelopmentTeam = 54WZM2U9MK;
@@ -747,6 +759,8 @@
 				D09307D688FEFADEAB7D4E05 /* ManualEventStartupRecoveryTests.swift in Sources */,
 				247048D05968BBDA85B3D994 /* NextReportWindowBuilderTests.swift in Sources */,
 				E523CAFDE61554494FEF76A0 /* ProfileSyncTests.swift in Sources */,
+				9E66E6026C7410D24E367933 /* TDHExportInboxCloudKitServiceTests.swift in Sources */,
+				942D97EE018216611A377804 /* TDHExportInboxValidatorTests.swift in Sources */,
 				988E0257C627515581F487BB /* TimelineFlightVisualStateTests.swift in Sources */,
 				CEDCA270F7DC7D9A4FBA10CF /* TripJSONExportServiceTests.swift in Sources */,
 				560C6AC50CBE2C357746B607 /* TripScheduleSnapshotEncoderTests.swift in Sources */,
@@ -832,6 +846,9 @@
 				C6DAD0A1BE825FB0BA256D13 /* SettingsTabView.swift in Sources */,
 				B1E8034DF3D2935394F98567 /* SyncDiagnosticsLog.swift in Sources */,
 				5A70473A2E93DD31CC462B37 /* SyncDiagnosticsView.swift in Sources */,
+				E1E1642F21D5E34EE5F9CE5D /* TDHExportInboxCloudKitDatabase.swift in Sources */,
+				A5F2186CDBF299BECCD351AE /* TDHExportInboxCloudKitService.swift in Sources */,
+				CC6CAD92C354084354DDD912 /* TDHExportInboxValidator.swift in Sources */,
 				719410C44B68713EC3242D79 /* TimelineRowViews.swift in Sources */,
 				95B113CB364AA3060CA5D213 /* TimelineSupport.swift in Sources */,
 				FCAF8CC3DA62D71F1FCBE6B8 /* TimelineTabView.swift in Sources */,
@@ -884,6 +901,7 @@
 				CODE_SIGN_ENTITLEMENTS = TripDataCountdownWidgetExtension/TripDataCountdownWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 92;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataCountdownWidgetExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -905,6 +923,7 @@
 				CODE_SIGN_ENTITLEMENTS = TripDataShareActionExtension/TripDataShareActionExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 92;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataShareActionExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -926,6 +945,7 @@
 				CODE_SIGN_ENTITLEMENTS = TripDataShareActionExtension/TripDataShareActionExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 92;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataShareActionExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -976,10 +996,8 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -993,7 +1011,6 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.9;
@@ -1006,6 +1023,7 @@
 				CODE_SIGN_ENTITLEMENTS = TripDataCountdownWidgetExtension/TripDataCountdownWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 92;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataCountdownWidgetExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1026,6 +1044,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1044,10 +1063,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
-				CODE_SIGN_ENTITLEMENTS = TripDataHub/TripDataHub.entitlements;
+				CODE_SIGN_ENTITLEMENTS = TripDataHub/TripDataHubDevelopment.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 92;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TripDataHub/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "TripData Hub";
@@ -1056,8 +1076,16 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = (
+					UIInterfaceOrientationPortrait,
+					UIInterfaceOrientationPortraitUpsideDown,
+					UIInterfaceOrientationLandscapeLeft,
+					UIInterfaceOrientationLandscapeRight,
+				);
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = (
+					UIInterfaceOrientationLandscapeLeft,
+					UIInterfaceOrientationLandscapeRight,
+				);
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1076,6 +1104,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1124,10 +1153,8 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -1148,8 +1175,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG TDH_EXPORT_INBOX_DEVELOPMENT";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.9;
 			};
@@ -1164,6 +1190,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 92;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TripDataHub/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "TripData Hub";
@@ -1172,8 +1199,16 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = (
+					UIInterfaceOrientationPortrait,
+					UIInterfaceOrientationPortraitUpsideDown,
+					UIInterfaceOrientationLandscapeLeft,
+					UIInterfaceOrientationLandscapeRight,
+				);
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = (
+					UIInterfaceOrientationLandscapeLeft,
+					UIInterfaceOrientationLandscapeRight,
+				);
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1192,6 +1227,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1210,6 +1246,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

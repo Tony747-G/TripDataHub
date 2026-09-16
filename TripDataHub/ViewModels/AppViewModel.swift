@@ -395,6 +395,8 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var isLoadingVerifiedAppUsers = false
     @Published var verifiedAppUsersMessage: String?
     @Published var crewAccessImportMessage: String?
+    @Published private(set) var tdhExportInboxRefreshMessage: String?
+    @Published private(set) var isRefreshingTDHExportInbox = false
     @Published var hasQueuedImport: Bool = false
     @Published var crewAccessDeleteMessage: String?
     @Published var logTenExportMessage: String?
@@ -425,6 +427,7 @@ final class AppViewModel: ObservableObject {
     private let deviceScheduleCloudKitService: DeviceScheduleCloudKitServicing
     private let manualEventCloudKitService: ManualEventCloudKitServicing
     private let crewAccessImportCloudKitService: CrewAccessImportCloudKitServicing
+    private let tdhExportInboxCloudKitService: TDHExportInboxCloudKitService
     let profileCloudKitService: ProfileCloudKitServicing
     private let tzResolver: IATATimeZoneResolving
     private let keychainService: KeychainServiceProtocol
@@ -642,6 +645,7 @@ final class AppViewModel: ObservableObject {
         crewAccessImportCloudKitService: CrewAccessImportCloudKitServicing = CrewAccessImportCloudKitService(
             containerIdentifier: "iCloud.com.sfune.TimelineSchedule"
         ),
+        tdhExportInboxCloudKitService: TDHExportInboxCloudKitService? = nil,
         profileCloudKitService: ProfileCloudKitServicing = ProfileCloudKitService(
             containerIdentifier: "iCloud.com.sfune.TimelineSchedule"
         ),
@@ -670,6 +674,12 @@ final class AppViewModel: ObservableObject {
         self.deviceScheduleCloudKitService = deviceScheduleCloudKitService
         self.manualEventCloudKitService = manualEventCloudKitService
         self.crewAccessImportCloudKitService = crewAccessImportCloudKitService
+        self.tdhExportInboxCloudKitService = tdhExportInboxCloudKitService
+            ?? TDHExportInboxCloudKitService(
+                database: CKContainer(
+                    identifier: TDHExportInboxCloudKitContract.containerIdentifier
+                ).privateCloudDatabase
+            )
         self.profileCloudKitService = profileCloudKitService
         self.tzResolver = tzResolver
         self.keychainService = keychainService
@@ -2916,7 +2926,7 @@ final class AppViewModel: ObservableObject {
 
                 switch result {
                 case let .success(recordName):
-                    self.logCloudKitIdentityDiagnostic("success recordName=\(recordName)")
+                    self.logCloudKitIdentityDiagnostic("success recordTag=\(SyncDiagnosticsLog.tag(recordName))")
                     self.cloudKitIdentityMessage = nil
                     self.currentCloudKitRecordName = recordName
                     if let verifiedIdentity = self.verifiedIdentity,
@@ -3195,35 +3205,210 @@ final class AppViewModel: ObservableObject {
     }
 
     @discardableResult
-    func importCrewAccessPDFData(_ data: Data, sourceFileName: String?) async -> Bool {
-        await importCrewAccessPDFDataWithResult(data, sourceFileName: sourceFileName) == .previewReady
+    func refreshTDHExportInbox(
+        trigger: TDHExportInboxRefreshTrigger
+    ) async -> TDHExportInboxRefreshOutcome {
+        guard AppEnvironment.isTDHExportInboxDevelopmentEnabled else {
+            diagnostics.record(.inboxFeatureDisabled, ["trigger": trigger.rawValue])
+            tdhExportInboxRefreshMessage = "TDH Export Inbox is unavailable in this build."
+            return .disabled
+        }
+
+        diagnostics.record(.inboxRefreshRequested, ["trigger": trigger.rawValue])
+        isRefreshingTDHExportInbox = true
+        defer { isRefreshingTDHExportInbox = false }
+
+        let outcome = await tdhExportInboxCloudKitService.refresh(
+            trigger: trigger,
+            previewIsBusy: { [weak self] in
+                self?.pendingImport != nil
+            },
+            importPayload: { [weak self] data in
+                guard let self else { return .rejected }
+#if DEBUG
+                if trigger == .debugManual {
+                    self.importFingerprintLedger.debugResetSuppression(
+                        for: self.importPayloadFingerprint(data: data)
+                    )
+                }
+#endif
+                return await self.importCrewAccessPDFDataWithResult(
+                    data,
+                    sourceFileName: nil,
+                    source: .tdhExportInbox
+                )
+            }
+        )
+        let scanSummary = await tdhExportInboxCloudKitService.scanSummary()
+        recordTDHExportInboxDiagnostic(
+            outcome,
+            trigger: trigger,
+            scanSummary: scanSummary
+        )
+        tdhExportInboxRefreshMessage = tdhExportInboxMessage(for: outcome)
+        return outcome
+    }
+
+    private func recordTDHExportInboxDiagnostic(
+        _ outcome: TDHExportInboxRefreshOutcome,
+        trigger: TDHExportInboxRefreshTrigger,
+        scanSummary: TDHExportInboxScanSummary
+    ) {
+        let counts = [
+            "trigger": trigger.rawValue,
+            "records": String(scanSummary.recordCount),
+            "eligible": String(scanSummary.eligibleCount),
+            "malformed": String(scanSummary.ineligibleCounts.malformed),
+            "unsupportedFuture": String(scanSummary.ineligibleCounts.unsupportedFuture),
+            "oversized": String(scanSummary.ineligibleCounts.exceedsReaderLimit)
+        ]
+
+        switch outcome {
+        case .disabled:
+            diagnostics.record(.inboxFeatureDisabled, ["trigger": trigger.rawValue])
+        case .throttled:
+            diagnostics.record(.inboxRefreshThrottled, ["trigger": trigger.rawValue])
+        case .coalesced:
+            diagnostics.record(.inboxRefreshCoalesced, ["trigger": trigger.rawValue])
+        case .accountUnavailable:
+            diagnostics.record(.inboxAccountUnavailable, ["trigger": trigger.rawValue])
+        case .zoneMissingOrReset(let reason):
+            diagnostics.record(
+                .inboxZoneMissingOrReset,
+                ["trigger": trigger.rawValue, "reason": reason.rawValue]
+            )
+        case .scanInvalidated:
+            diagnostics.record(.inboxScanInvalidated, ["trigger": trigger.rawValue])
+        case .transientFailure(let failure):
+            var fields = ["trigger": trigger.rawValue, "code": failure.code.rawValue]
+            if let retryAfterSeconds = failure.retryAfterSeconds {
+                fields["retryAfterSeconds"] = String(format: "%.3f", retryAfterSeconds)
+            }
+            diagnostics.record(.inboxTransientFailure, fields)
+        case .scanFailure(let code):
+            diagnostics.record(
+                .inboxScanFailure,
+                ["trigger": trigger.rawValue, "code": code]
+            )
+        case .noRecords:
+            diagnostics.record(.inboxNoRecords, counts)
+        case .noEligibleRecords:
+            diagnostics.record(.inboxNoEligibleRecords, counts)
+        case .previewBusy:
+            diagnostics.record(.inboxPreviewBusy, counts)
+        case .payloadFetchFailure(let code):
+            diagnostics.record(
+                .inboxPayloadFetchFailure,
+                ["trigger": trigger.rawValue, "code": code]
+            )
+        case .validationFailure(let category):
+            var fields = counts
+            fields["category"] = category.rawValue
+            diagnostics.record(.inboxValidationFailure, fields)
+        case .ledgerSuppressed(let state):
+            diagnostics.record(
+                .inboxLedgerSuppressed,
+                ["trigger": trigger.rawValue, "state": state.rawValue]
+            )
+        case .parserIncomplete:
+            diagnostics.record(
+                .inboxParserFailure,
+                ["trigger": trigger.rawValue, "reason": "incomplete"]
+            )
+        case .parserRejected:
+            diagnostics.record(
+                .inboxParserFailure,
+                ["trigger": trigger.rawValue, "reason": "rejected"]
+            )
+        case .previewReady:
+            diagnostics.record(.inboxPreviewReady, counts)
+        }
+    }
+
+    private func tdhExportInboxMessage(
+        for outcome: TDHExportInboxRefreshOutcome
+    ) -> String {
+        switch outcome {
+        case .disabled:
+            "TDH Export Inbox is unavailable in this build."
+        case .throttled:
+            "TDH Export Inbox refresh skipped briefly."
+        case .coalesced:
+            "TDH Export Inbox refresh is already running."
+        case .accountUnavailable:
+            "Sign in to iCloud to read TDH Export Inbox."
+        case .zoneMissingOrReset:
+            "TDH Export Inbox is not available yet. Export a trip from Chrome first."
+        case .scanInvalidated:
+            "TDH Export Inbox changed during refresh. Try again."
+        case .transientFailure:
+            "TDH Export Inbox is temporarily unavailable. Try again later."
+        case .scanFailure:
+            "TDH Export Inbox could not be read."
+        case .noRecords:
+            "No TDH Export Inbox records found."
+        case .noEligibleRecords:
+            "No supported TDH Export Inbox records found."
+        case .previewBusy:
+            "Another import is waiting for review."
+        case .payloadFetchFailure:
+            "The selected TDH Export Inbox PDF could not be read."
+        case .validationFailure:
+            "The selected TDH Export Inbox PDF did not pass validation."
+        case .ledgerSuppressed:
+            "This PDF was already handled recently."
+        case .parserIncomplete:
+            "The trip data could not be loaded completely."
+        case .parserRejected:
+            "The TDH Export Inbox import was rejected."
+        case .previewReady:
+            "TDH Export Inbox PDF is ready for preview."
+        }
+    }
+
+    @discardableResult
+    func importCrewAccessPDFData(
+        _ data: Data,
+        sourceFileName: String?,
+        source: PendingImportSource = .crewAccessPDF
+    ) async -> Bool {
+        await importCrewAccessPDFDataWithResult(
+            data,
+            sourceFileName: sourceFileName,
+            source: source
+        ) == .previewReady
     }
 
     func importCrewAccessPDFDataWithResult(
         _ data: Data,
-        sourceFileName: String?
+        sourceFileName: String?,
+        source: PendingImportSource = .crewAccessPDF
     ) async -> CrewAccessPDFImportResult {
         let fingerprint = importPayloadFingerprint(data: data)
 
         if importInProgress || pendingImport != nil {
             let state = importFingerprintLedger.suppressionState(for: fingerprint)
             if fingerprint == pendingImportFingerprint || state != nil {
-                logger.info("[Import] direct delivery suppressed by content ledger state=\(state?.rawValue ?? "active", privacy: .public) file=\(sourceFileName ?? "unknown", privacy: .private)")
+                let resolvedState = state ?? .active
+                logger.info("[Import] direct delivery suppressed by content ledger state=\(resolvedState.rawValue, privacy: .public) source=\(source.rawValue, privacy: .public)")
+                return .suppressed(resolvedState)
             } else {
-                logger.info("[Import] direct delivery rejected while another preview is active file=\(sourceFileName ?? "unknown", privacy: .private)")
+                logger.info("[Import] direct delivery rejected while another preview is active source=\(source.rawValue, privacy: .public)")
                 crewAccessImportMessage = "Another import is waiting for review. Confirm or dismiss the current import first."
+                return .previewBusy
             }
-            return .rejected
         }
         importInProgress = true
 
-        let claimResult = importFingerprintLedger.claim(fingerprint)
-        guard claimResult == .accepted else {
-            logger.info("[Import] importCrewAccessPDFData suppressed by content ledger state=\(String(describing: claimResult), privacy: .public) file=\(sourceFileName ?? "unknown", privacy: .private)")
+        switch importFingerprintLedger.claim(fingerprint) {
+        case .accepted:
+            break
+        case .suppressed(let state):
+            logger.info("[Import] importCrewAccessPDFData suppressed by content ledger state=\(state.rawValue, privacy: .public) source=\(source.rawValue, privacy: .public)")
             importInProgress = false
-            return .rejected
+            return .suppressed(state)
         }
-        logger.info("[Import] importCrewAccessPDFData called file=\(sourceFileName ?? "unknown", privacy: .private) bytes=\(data.count, privacy: .public)")
+        logger.info("[Import] importCrewAccessPDFData called source=\(source.rawValue, privacy: .public) bytes=\(data.count, privacy: .public)")
         // PDF parsing is CPU-heavy (PDFKit text extraction + regex passes).
         // Run it off the main actor so the UI stays responsive on large trips.
         let service = crewAccessImportService
@@ -3236,13 +3421,13 @@ final class AppViewModel: ObservableObject {
             importInProgress = false
             crewAccessImportMessage = "The trip data could not be loaded completely. Please try again with a stable network connection."
             logger.error(
-                "[Import] rejected before preview reason=incomplete-trip parsedLegCount=\(parsedLegCount, privacy: .public) file=\(sourceFileName ?? "unknown", privacy: .private)"
+                "[Import] rejected before preview reason=incomplete-trip parsedLegCount=\(parsedLegCount, privacy: .public) source=\(source.rawValue, privacy: .public)"
             )
             return .incompleteTrip
         }
         pendingImport = PendingImport(
             id: UUID(),
-            source: .crewAccessPDF,
+            source: source,
             sourceFileName: draft.sourceFileName,
             tripId: draft.tripId,
             tripDate: draft.tripDate,
@@ -3255,7 +3440,7 @@ final class AppViewModel: ObservableObject {
         )
         pendingImportFingerprint = fingerprint
         let pendingImportID = pendingImport?.id.uuidString ?? "nil"
-        logger.info("[Import] pendingImport set id=\(pendingImportID, privacy: .public) tripId=\(draft.tripId, privacy: .private) errors=\(draft.errors.count, privacy: .public) warnings=\(draft.warnings.count, privacy: .public)")
+        logger.info("[Import] pendingImport set id=\(pendingImportID, privacy: .public) source=\(source.rawValue, privacy: .public) errors=\(draft.errors.count, privacy: .public) warnings=\(draft.warnings.count, privacy: .public)")
 
         if draft.errors.isEmpty {
             crewAccessImportMessage = "Parsed CrewAccess PDF. Review and confirm import."
@@ -3400,6 +3585,11 @@ final class AppViewModel: ObservableObject {
     func confirmPendingImport(expectedReplacementIDs: Set<String>? = nil) async -> Bool {
         guard let pendingImport else {
             crewAccessImportMessage = "No pending CrewAccess import to confirm."
+            return false
+        }
+        guard pendingImport.source != .tdhExportInbox else {
+            diagnostics.record(.inboxParserFailure, ["reason": "confirmation_forbidden"])
+            crewAccessImportMessage = "TDH Export Inbox previews cannot be imported in this build."
             return false
         }
         guard pendingImport.canConfirm,
@@ -3885,6 +4075,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func discardPendingImport() async {
+        let discardedSource = pendingImport?.source
         if let pendingImportFingerprint {
             importFingerprintLedger.markDismissed(pendingImportFingerprint)
         }
@@ -3894,6 +4085,11 @@ final class AppViewModel: ObservableObject {
         crewAccessImportMessage = "CrewAccess import preview discarded."
         importInProgress = false
         startExternalConsumerIfNeeded()
+        if discardedSource == .tdhExportInbox {
+            Task { [weak self] in
+                await self?.refreshTDHExportInbox(trigger: .previewDismissed)
+            }
+        }
     }
 
     private struct CrewAccessTripHeader: Decodable {

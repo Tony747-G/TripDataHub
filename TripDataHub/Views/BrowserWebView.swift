@@ -2977,7 +2977,7 @@ extension BrowserWebView {
                     browserAutoPrintLogger.info(
                         "[AutoPrint] incomplete import retained current popup for user-directed retry"
                     )
-                case .previewReady, .rejected:
+                case .previewReady, .rejected, .suppressed, .previewBusy:
                     self.isAwaitingIncompleteImportDecision = false
                     self.closePopups()
                 }

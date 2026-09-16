@@ -66,6 +66,21 @@ final class ImportFingerprintLedgerTests: XCTestCase {
         XCTAssertEqual(context.ledger.claim("dismissed"), .suppressed(.dismissed))
     }
 
+#if DEBUG
+    func test_debugResetSuppressionRemovesOnlyTargetFingerprint() throws {
+        let context = try makeContext()
+        XCTAssertEqual(context.ledger.claim("target"), .accepted)
+        XCTAssertEqual(context.ledger.claim("other"), .accepted)
+        context.ledger.markDismissed("target")
+        context.ledger.markConsumed("other")
+
+        context.ledger.debugResetSuppression(for: "target")
+
+        XCTAssertEqual(context.ledger.claim("target"), .accepted)
+        XCTAssertEqual(context.ledger.claim("other"), .suppressed(.consumed))
+    }
+#endif
+
     private func makeContext() throws -> (
         ledger: ImportFingerprintLedger,
         clock: LedgerTestClock,

@@ -43,6 +43,25 @@ enum SyncDiagnosticCode: String, Codable {
     // Flight operational state
     case flightStateInputExcluded = "flight_state_input_excluded"
 
+    // TDH Export private inbox (Development-only M2A preview consumer)
+    case inboxRefreshRequested = "inbox_refresh_requested"
+    case inboxFeatureDisabled = "inbox_feature_disabled"
+    case inboxRefreshThrottled = "inbox_refresh_throttled"
+    case inboxRefreshCoalesced = "inbox_refresh_coalesced"
+    case inboxAccountUnavailable = "inbox_account_unavailable"
+    case inboxZoneMissingOrReset = "inbox_zone_missing_or_reset"
+    case inboxScanInvalidated = "inbox_scan_invalidated"
+    case inboxTransientFailure = "inbox_transient_failure"
+    case inboxScanFailure = "inbox_scan_failure"
+    case inboxNoRecords = "inbox_no_records"
+    case inboxNoEligibleRecords = "inbox_no_eligible_records"
+    case inboxPreviewBusy = "inbox_preview_busy"
+    case inboxLedgerSuppressed = "inbox_ledger_suppressed"
+    case inboxValidationFailure = "inbox_validation_failure"
+    case inboxPayloadFetchFailure = "inbox_payload_fetch_failure"
+    case inboxParserFailure = "inbox_parser_failure"
+    case inboxPreviewReady = "inbox_preview_ready"
+
 }
 
 struct SyncDiagnosticEntry: Codable, Identifiable, Equatable {

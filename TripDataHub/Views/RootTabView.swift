@@ -85,7 +85,7 @@ struct RootTabView: View {
         .sheet(isPresented: $showingSettings) {
             // The login sheet must nest here while Settings is presented — a second
             // .sheet on the root cannot present over an already-presented sheet.
-            NavigationStack { SettingsTabView() }
+            NavigationStack { SettingsTabView(browserIsPresented: showingBrowser) }
                 .environmentObject(viewModel)
                 .sheet(isPresented: Binding(
                     get: { viewModel.isShowingLoginSheet && AppEnvironment.isTripBoardFetchVisible },
@@ -138,10 +138,13 @@ struct RootTabView: View {
             viewModel.handleSchedulesChangedForSharing()
         }
         .onChange(of: viewModel.pendingImport?.id) { _, newValue in
-            isShowingImportPreviewFromExternalOpen = ImportPreviewPresentationPolicy.externalPreviewIsPresented(
-                pendingImportID: newValue,
-                browserIsPresented: showingBrowser
-            )
+            updateExternalImportPreviewPresentation(pendingImportID: newValue)
+        }
+        .onChange(of: showingBrowser) { _, _ in
+            updateExternalImportPreviewPresentation()
+        }
+        .onChange(of: showingSettings) { _, _ in
+            updateExternalImportPreviewPresentation()
         }
         .onChange(of: primaryScreen) { _, newScreen in
             if newScreen == .calendar {
@@ -154,6 +157,14 @@ struct RootTabView: View {
     }
 
     private let verticalMenuItemSpacing: CGFloat = 54
+
+    private func updateExternalImportPreviewPresentation(pendingImportID: UUID? = nil) {
+        isShowingImportPreviewFromExternalOpen = ImportPreviewPresentationPolicy.externalPreviewIsPresented(
+            pendingImportID: pendingImportID ?? viewModel.pendingImport?.id,
+            browserIsPresented: showingBrowser,
+            settingsIsPresented: showingSettings
+        )
+    }
 
     private var tripBoardLoginSheet: some View {
         TripBoardLoginView(

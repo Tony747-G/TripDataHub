@@ -16,6 +16,13 @@ struct SettingsTabView: View {
     @AppStorage(ProfileStorageKeys.passportExpiryDate) private var passportExpiryDate = ""
     @AppStorage(ProfileStorageKeys.chinaVisaExpiryDate) private var chinaVisaExpiryDate = ""
     @State private var showNotificationDeniedAlert = false
+    @State private var isShowingImportPreview = false
+
+    let browserIsPresented: Bool
+
+    init(browserIsPresented: Bool = false) {
+        self.browserIsPresented = browserIsPresented
+    }
 
     private var appearanceModeBinding: Binding<AppearanceMode> {
         Binding(
@@ -66,6 +73,26 @@ struct SettingsTabView: View {
 
 #if DEBUG
             Section {
+                Button {
+                    Task {
+                        await viewModel.refreshTDHExportInbox(trigger: .debugManual)
+                    }
+                } label: {
+                    Label(
+                        viewModel.isRefreshingTDHExportInbox
+                            ? "Refreshing TDH Export Inbox…"
+                            : "Refresh TDH Export Inbox",
+                        systemImage: "tray.and.arrow.down"
+                    )
+                }
+                .disabled(viewModel.isRefreshingTDHExportInbox)
+
+                if let message = viewModel.tdhExportInboxRefreshMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Button {
                     Task {
                         if viewModel.isDebugFlightCountdownFixtureActive {
@@ -157,6 +184,26 @@ struct SettingsTabView: View {
                 Text("Enable notifications in iOS Settings to receive 48h/24h reminders.")
             }
         }
+        .onChange(of: viewModel.pendingImport?.id, initial: true) { _, _ in
+            updateImportPreviewPresentation()
+        }
+        .onChange(of: viewModel.isShowingLoginSheet, initial: true) { _, _ in
+            updateImportPreviewPresentation()
+        }
+        .sheet(isPresented: $isShowingImportPreview) {
+            NavigationStack {
+                ImportPreviewView()
+            }
+            .environmentObject(viewModel)
+        }
+    }
+
+    private func updateImportPreviewPresentation() {
+        isShowingImportPreview = ImportPreviewPresentationPolicy.settingsPreviewIsPresented(
+            pendingImportID: viewModel.pendingImport?.id,
+            browserIsPresented: browserIsPresented,
+            loginIsPresented: viewModel.isShowingLoginSheet
+        )
     }
 
     private func syncedProfileBinding(_ binding: Binding<String>) -> Binding<String> {

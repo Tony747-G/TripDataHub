@@ -157,7 +157,7 @@ struct IPadOperationalWorkspaceView: View {
             .environmentObject(viewModel)
         }
         .sheet(isPresented: $showingSettings) {
-            NavigationStack { SettingsTabView() }
+            NavigationStack { SettingsTabView(browserIsPresented: showingBrowser) }
                 .environmentObject(viewModel)
                 // Login sheet must be attached to the Settings sheet itself —
                 // SwiftUI only allows one sheet per view at a time, so attaching
@@ -255,14 +255,25 @@ struct IPadOperationalWorkspaceView: View {
             Text(bidPeriodJSONExportErrorMessage ?? "Unable to generate the Bid Period JSON.")
         }
         .onChange(of: viewModel.pendingImport?.id) { _, newValue in
-            isShowingImportPreviewFromExternalOpen = ImportPreviewPresentationPolicy.externalPreviewIsPresented(
-                pendingImportID: newValue,
-                browserIsPresented: showingBrowser
-            )
+            updateExternalImportPreviewPresentation(pendingImportID: newValue)
+        }
+        .onChange(of: showingBrowser) { _, _ in
+            updateExternalImportPreviewPresentation()
+        }
+        .onChange(of: showingSettings) { _, _ in
+            updateExternalImportPreviewPresentation()
         }
     }
 
     // MARK: Sidebar switcher
+
+    private func updateExternalImportPreviewPresentation(pendingImportID: UUID? = nil) {
+        isShowingImportPreviewFromExternalOpen = ImportPreviewPresentationPolicy.externalPreviewIsPresented(
+            pendingImportID: pendingImportID ?? viewModel.pendingImport?.id,
+            browserIsPresented: showingBrowser,
+            settingsIsPresented: showingSettings
+        )
+    }
 
     @ViewBuilder
     private var sidebarView: some View {

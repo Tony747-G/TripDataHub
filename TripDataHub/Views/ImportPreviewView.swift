@@ -1,6 +1,26 @@
 import SwiftUI
 
+enum ImportPreviewPresentationOwner: Equatable {
+    case browser
+    case settings
+    case root
+}
+
 enum ImportPreviewPresentationPolicy {
+    static func owner(
+        pendingImportID: UUID?,
+        browserIsPresented: Bool,
+        settingsIsPresented: Bool,
+        settingsLoginIsPresented: Bool = false
+    ) -> ImportPreviewPresentationOwner? {
+        guard pendingImportID != nil else { return nil }
+        if browserIsPresented { return .browser }
+        if settingsIsPresented {
+            return settingsLoginIsPresented ? nil : .settings
+        }
+        return .root
+    }
+
     static func browserPreviewIsPresented(
         pendingImportID: UUID?,
         presentsImportPreview: Bool
@@ -10,9 +30,27 @@ enum ImportPreviewPresentationPolicy {
 
     static func externalPreviewIsPresented(
         pendingImportID: UUID?,
-        browserIsPresented: Bool
+        browserIsPresented: Bool,
+        settingsIsPresented: Bool = false
     ) -> Bool {
-        pendingImportID != nil && !browserIsPresented
+        owner(
+            pendingImportID: pendingImportID,
+            browserIsPresented: browserIsPresented,
+            settingsIsPresented: settingsIsPresented
+        ) == .root
+    }
+
+    static func settingsPreviewIsPresented(
+        pendingImportID: UUID?,
+        browserIsPresented: Bool,
+        loginIsPresented: Bool
+    ) -> Bool {
+        owner(
+            pendingImportID: pendingImportID,
+            browserIsPresented: browserIsPresented,
+            settingsIsPresented: true,
+            settingsLoginIsPresented: loginIsPresented
+        ) == .settings
     }
 }
 
@@ -150,6 +188,19 @@ enum ImportPreviewStatusPolicy {
     }
 }
 
+enum ImportPreviewActionPolicy {
+    static func isPreviewOnly(_ source: PendingImportSource) -> Bool {
+        source == .tdhExportInbox
+    }
+
+    static func canPresentReplacementConfirmation(
+        source: PendingImportSource,
+        replacementCount: Int
+    ) -> Bool {
+        !isPreviewOnly(source) && replacementCount > 0
+    }
+}
+
 struct ImportPreviewView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.dismiss) private var dismiss
@@ -193,7 +244,8 @@ struct ImportPreviewView: View {
 
     private func preview(_ pending: PendingImport) -> some View {
         let presentation = ImportPreviewTripPresentation(pending: pending)
-        let replacements = viewModel.pendingImportReplacementCandidates
+        let isPreviewOnly = ImportPreviewActionPolicy.isPreviewOnly(pending.source)
+        let replacements = isPreviewOnly ? [] : viewModel.pendingImportReplacementCandidates
 
         return List {
             ImportPreviewTripSummary(
@@ -321,28 +373,40 @@ struct ImportPreviewView: View {
         .listSectionSpacing(4)
         .environment(\.defaultMinListHeaderHeight, 0)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ImportPreviewActionBar(
-                primaryTitle: replacements.isEmpty ? "Import" : "Replace Trip",
-                primaryRole: replacements.isEmpty ? nil : .destructive,
-                isPrimaryDisabled: !pending.canConfirm,
-                onPrimary: {
-                    if replacements.isEmpty {
-                        Task {
-                            if await viewModel.confirmPendingImport(expectedReplacementIDs: []) {
-                                dismiss()
-                            }
-                        }
-                    } else {
-                        replacementConfirmation = ImportReplacementConfirmation(candidates: replacements)
-                    }
-                },
-                onCancel: {
+            if isPreviewOnly {
+                ImportPreviewCloseBar {
+                    dismiss()
                     Task {
                         await viewModel.discardPendingImport()
-                        dismiss()
                     }
                 }
-            )
+            } else {
+                ImportPreviewActionBar(
+                    primaryTitle: replacements.isEmpty ? "Import" : "Replace Trip",
+                    primaryRole: replacements.isEmpty ? nil : .destructive,
+                    isPrimaryDisabled: !pending.canConfirm,
+                    onPrimary: {
+                        if replacements.isEmpty {
+                            Task {
+                                if await viewModel.confirmPendingImport(expectedReplacementIDs: []) {
+                                    dismiss()
+                                }
+                            }
+                        } else if ImportPreviewActionPolicy.canPresentReplacementConfirmation(
+                            source: pending.source,
+                            replacementCount: replacements.count
+                        ) {
+                            replacementConfirmation = ImportReplacementConfirmation(candidates: replacements)
+                        }
+                    },
+                    onCancel: {
+                        Task {
+                            await viewModel.discardPendingImport()
+                            dismiss()
+                        }
+                    }
+                )
+            }
         }
     }
 
@@ -358,6 +422,24 @@ struct ImportPreviewView: View {
 
     private static func timeRangeText(for leg: TripLeg) -> String {
         "\(ScheduleDateText.timePart(from: leg.depLocal)) - \(ScheduleDateText.timePart(from: leg.arrLocal))"
+    }
+}
+
+private struct ImportPreviewCloseBar: View {
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button("Close", action: onClose)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .frame(maxWidth: 680, minHeight: 44)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .background(.bar)
     }
 }
 

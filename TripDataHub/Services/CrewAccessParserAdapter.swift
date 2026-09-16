@@ -26,6 +26,8 @@ enum CrewAccessPDFImportResult: Equatable {
     case previewReady
     case incompleteTrip
     case rejected
+    case suppressed(ImportFingerprintLedgerState)
+    case previewBusy
 }
 
 struct PendingImport: Identifiable {
@@ -48,4 +50,5 @@ struct PendingImport: Identifiable {
 
 enum PendingImportSource: String {
     case crewAccessPDF = "crewaccess-pdf"
+    case tdhExportInbox = "tdh-export-inbox"
 }

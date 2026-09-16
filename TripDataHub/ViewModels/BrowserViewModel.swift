@@ -119,6 +119,10 @@ final class BrowserViewModel {
                 self.presentIncompleteImportFailure()
             case .rejected:
                 self.statusMessage = "⚠️ Import skipped (already processing)"
+            case .suppressed:
+                self.statusMessage = "⚠️ Import skipped (already handled recently)"
+            case .previewBusy:
+                self.statusMessage = "⚠️ Import skipped (another preview is active)"
             }
             completion(result)
         }

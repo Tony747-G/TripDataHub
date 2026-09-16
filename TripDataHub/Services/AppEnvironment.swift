@@ -1,6 +1,14 @@
 import Foundation
 
 enum AppEnvironment {
+    static let isTDHExportInboxDevelopmentEnabled: Bool = {
+#if TDH_EXPORT_INBOX_DEVELOPMENT
+        return true
+#else
+        return false
+#endif
+    }()
+
     static let isAppStoreReviewMode: Bool = {
 #if APPSTORE_REVIEW
         return true

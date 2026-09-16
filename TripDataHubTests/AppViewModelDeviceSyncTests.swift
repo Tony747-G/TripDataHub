@@ -1292,6 +1292,132 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertFalse(browserViewModel.isAutoPrintRetryInProgress)
     }
 
+    func test_TDHExportInboxAndBrowserShareOneActiveFingerprintIdentity() async throws {
+        let suite = "AppViewModelDeviceSyncTests.InboxLedger.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let ledger = ImportFingerprintLedger(defaults: defaults)
+        let data = Data("%PDF shared-browser-inbox".utf8)
+        let service = FixedImportService(draft: makeImportDraft(legCount: 2))
+        let vm = makeViewModel(importService: service, importFingerprintLedger: ledger)
+
+        let browserResult = await vm.importCrewAccessPDFDataWithResult(
+            data,
+            sourceFileName: "synthetic.pdf",
+            source: .crewAccessPDF
+        )
+        let inboxResult = await vm.importCrewAccessPDFDataWithResult(
+            data,
+            sourceFileName: nil,
+            source: .tdhExportInbox
+        )
+
+        XCTAssertEqual(browserResult, .previewReady)
+        XCTAssertEqual(inboxResult, .suppressed(.active))
+        XCTAssertEqual(vm.pendingImport?.source, .crewAccessPDF)
+        XCTAssertEqual(service.draft.parsedSchedule?.legs.count, 2)
+    }
+
+    func test_TDHExportInboxReturnsPreviewBusyForDistinctPendingPayload() async throws {
+        let service = SequencedDraftImportService(drafts: [
+            makeImportDraft(legCount: 2),
+            makeImportDraft(legCount: 2)
+        ])
+        let vm = makeViewModel(importService: service)
+
+        let firstResult = await vm.importCrewAccessPDFDataWithResult(
+            Data("%PDF inbox-first".utf8),
+            sourceFileName: nil,
+            source: .tdhExportInbox
+        )
+        let secondResult = await vm.importCrewAccessPDFDataWithResult(
+            Data("%PDF inbox-second".utf8),
+            sourceFileName: nil,
+            source: .tdhExportInbox
+        )
+
+        XCTAssertEqual(firstResult, .previewReady)
+        XCTAssertEqual(secondResult, .previewBusy)
+        XCTAssertEqual(vm.pendingImport?.source, .tdhExportInbox)
+        XCTAssertEqual(service.callCount, 1)
+    }
+
+    func test_TDHExportInboxPreviewCannotConfirmAndDismissDoesNotPersistCanonicalState() async throws {
+        let suite = "AppViewModelDeviceSyncTests.InboxPreview.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let ledger = ImportFingerprintLedger(defaults: defaults)
+        let payload = Data("%PDF inbox-preview-only".utf8)
+        let service = FixedImportService(draft: makeImportDraft(legCount: 2))
+        let vm = makeViewModel(importService: service, importFingerprintLedger: ledger)
+
+        let result = await vm.importCrewAccessPDFDataWithResult(
+            payload,
+            sourceFileName: nil,
+            source: .tdhExportInbox
+        )
+        XCTAssertEqual(result, .previewReady)
+        XCTAssertTrue(ImportPreviewActionPolicy.isPreviewOnly(.tdhExportInbox))
+        XCTAssertFalse(
+            ImportPreviewActionPolicy.canPresentReplacementConfirmation(
+                source: .tdhExportInbox,
+                replacementCount: 1
+            )
+        )
+
+        let confirmed = await vm.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertFalse(confirmed)
+        XCTAssertNotNil(vm.pendingImport)
+        XCTAssertTrue(vm.crewAccessSchedules.isEmpty)
+
+        await vm.discardPendingImport()
+        XCTAssertNil(vm.pendingImport)
+        XCTAssertTrue(vm.crewAccessSchedules.isEmpty)
+        XCTAssertEqual(ledger.suppressionState(for: fingerprint(payload)), .dismissed)
+    }
+
+    func test_TDHExportInboxPreviewDismissalRequestsAnotherRefresh() async {
+        let counter = TDHExportInboxRefreshCounter()
+        let inboxService = TDHExportInboxCloudKitService(
+            isFeatureEnabled: { true },
+            now: { Date(timeIntervalSince1970: 0) },
+            minimumScanInterval: 60,
+            readZone: {
+                await counter.increment()
+                return .success(())
+            },
+            readChanges: { _, _, _ in
+                .success(
+                    TDHExportInboxRecordZonePage(
+                        modificationResultsByID: [:],
+                        nextCursor: .test(0),
+                        moreComing: false
+                    )
+                )
+            },
+            readRecords: { _, _ in .success([:]) }
+        )
+        let service = FixedImportService(draft: makeImportDraft(legCount: 2))
+        let vm = makeViewModel(
+            importService: service,
+            tdhExportInboxCloudKitService: inboxService
+        )
+        _ = await vm.importCrewAccessPDFDataWithResult(
+            Data("%PDF inbox-dismiss-refresh".utf8),
+            sourceFileName: nil,
+            source: .tdhExportInbox
+        )
+
+        await vm.discardPendingImport()
+        for _ in 0..<100 {
+            if await counter.value() > 0 { break }
+            await Task.yield()
+        }
+
+        let refreshCount = await counter.value()
+        XCTAssertEqual(refreshCount, 1)
+    }
+
     func test_distinctPDFIsParkedFIFOWhilePreviewIsActive() async throws {
         let schedule = makeSchedule(
             id: "CA26-06-Q00001",
@@ -1366,7 +1492,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         deviceService: DeviceScheduleCloudKitServicing,
         importCloudKitService: CrewAccessImportCloudKitServicing = NoopCrewAccessImportCloudKitService()
     ) -> AppViewModel {
-        AppViewModel(
+        return AppViewModel(
             syncService: NoopSyncService(),
             authService: NoopAuthService(),
             cacheService: InMemoryCacheService(),
@@ -1381,9 +1507,27 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
     }
 
     private func makeViewModel(
-        importService: CrewAccessPDFImportServiceProtocol
+        importService: CrewAccessPDFImportServiceProtocol,
+        importFingerprintLedger: ImportFingerprintLedger? = nil,
+        tdhExportInboxCloudKitService: TDHExportInboxCloudKitService? = nil
     ) -> AppViewModel {
-        AppViewModel(
+        let disabledInboxService = TDHExportInboxCloudKitService(
+            isFeatureEnabled: { false },
+            now: { Date(timeIntervalSince1970: 0) },
+            minimumScanInterval: 60,
+            readZone: { .success(()) },
+            readChanges: { _, _, _ in
+                .success(
+                    TDHExportInboxRecordZonePage(
+                        modificationResultsByID: [:],
+                        nextCursor: .test(0),
+                        moreComing: false
+                    )
+                )
+            },
+            readRecords: { _, _ in .success([:]) }
+        )
+        return AppViewModel(
             syncService: NoopSyncService(),
             authService: NoopAuthService(),
             cacheService: InMemoryCacheService(),
@@ -1393,11 +1537,14 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             gemsVerificationCloudKitService: NoopGEMSVerificationService(),
             deviceScheduleCloudKitService: FakeDeviceScheduleCloudKitService(),
             crewAccessImportCloudKitService: NoopCrewAccessImportCloudKitService(),
+            tdhExportInboxCloudKitService: tdhExportInboxCloudKitService ?? disabledInboxService,
             keychainService: EmptyKeychainService(),
             syncStateDefaults: UserDefaults(
                 suiteName: "AppViewModelDeviceSyncTests.Incomplete.\(UUID().uuidString)"
             )!,
-            externalOpenCoordinator: ExternalOpenImportCoordinator(dedupTTL: 30)
+            externalOpenCoordinator: ExternalOpenImportCoordinator(dedupTTL: 30),
+            importFingerprintLedger: importFingerprintLedger,
+            crewAccessImportsDirectory: nil
         )
     }
 
@@ -2270,6 +2417,18 @@ private struct NoopImportService: CrewAccessPDFImportServiceProtocol {
             errors: [],
             rawExtractStats: RawExtractStats(pageCount: 0, characterCount: 0, lineCount: 0)
         )
+    }
+}
+
+private actor TDHExportInboxRefreshCounter {
+    private var count = 0
+
+    func increment() {
+        count += 1
+    }
+
+    func value() -> Int {
+        count
     }
 }
 

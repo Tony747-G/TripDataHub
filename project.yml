@@ -8,6 +8,7 @@ settings:
   configs:
     Debug:
       ENABLE_TESTABILITY: YES
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG TDH_EXPORT_INBOX_DEVELOPMENT"
 packages:
   TripDataHubParser:
     path: TripDataHubParser
@@ -49,6 +50,9 @@ targets:
         CODE_SIGN_ENTITLEMENTS: TripDataHub/TripDataHub.entitlements
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 54WZM2U9MK
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: TripDataHub/TripDataHubDevelopment.entitlements
     # The app owns its extensions. XcodeGen only emits the "Embed App Extensions" copy phase
     # (PBXCopyFilesBuildPhase, dstSubfolderSpec 13 = PlugIns) on an application target that
     # *depends on* an app-extension target. With the dependency declared the other way round the
