@@ -157,6 +157,7 @@ enum TDHExportInboxValidationOutcome: Equatable, Sendable {
 
 enum TDHExportInboxValidator {
     static let maxSupportedProtocolVersion: Int64 = 1
+    // End-to-end raw TDHExportInbox PDF payload contract; the producer rejects larger payloads.
     static let maxReaderBytes: Int64 = 512 * 1024
     static let pdfEndMarkerSearchBytes = 1_024
 

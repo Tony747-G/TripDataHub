@@ -3,6 +3,10 @@ import XCTest
 @testable import TripDataHub
 
 final class TDHExportInboxValidatorTests: XCTestCase {
+    func testReaderLimitMatchesSharedRawPDFContract() {
+        XCTAssertEqual(TDHExportInboxValidator.maxReaderBytes, 512 * 1024)
+    }
+
     func testValidPayload() throws {
         let payload = validPDF()
         let metadata = eligibleMetadata(payload: payload)
