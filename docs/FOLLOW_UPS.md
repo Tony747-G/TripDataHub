@@ -144,9 +144,9 @@ Build Week 当初の、schedule経過から in-flight progress を表現する�
 
 ---
 
-## F-7. XcodeGen 世代差分がビルドのたびに再発する
+## F-7. XcodeGen 生成後に WeatherKit capability を復元する
 
-**状態**: `DEFER — needs standalone XcodeGen reproducibility project`
+**状態**: `DOCUMENTED POST-GENERATION WORKFLOW`
 
 last reproducible point は commit `49f3167`。その時点では XcodeGen 2.46.0 の正規 wrapper invocation で生成差分が 0 になる。現在の checked-in project は、その後の XcodeGen 出力と Xcode 26 normalization が混在する hybrid baseline で、`project.yml` と現行 invocation だけから再現できない。
 
@@ -157,9 +157,23 @@ lastKnownFileType → explicitFileType（全 product）
 INFOPLIST_KEY_UIAppFonts / UISupportedInterfaceOrientations（_iPad）: 配列 → 単一文字列
 ```
 
-一時 copy での再生成では、現行 baseline に対して wrapper invocation でも pbxproj に意味差分が発生し、bare `xcodegen generate` では shared scheme にも追加差分が発生した。したがって TestFlight 前は **checked-in `.xcodeproj` を Release source of truth とし、再生成しない。**
+`project.yml` は通常の scalar build setting を管理し、現在は次の2設定も明示している。
 
-**今やらない理由**: 恒久対応には XcodeGen version の pin、generation wrapper、spec ownership、Xcode post-generation normalization、CI diff gate を一つの再現性プロジェクトとして決める必要がある。release 直前の surgical fix に収まらない。
+```yaml
+ENABLE_USER_SCRIPT_SANDBOXING: YES
+STRING_CATALOG_GENERATE_SYMBOLS: YES
+```
+
+ただし、現行 XcodeGen は Widget target の nested `TargetAttributes` capability を安全に serialize / preserve できないため、**pbxproj 全体の idempotency は主張しない**。`xcodegen generate` を実行した場合は、同じ変更セット内で次を必ず行う。
+
+1. `TripDataCountdownWidgetExtension` target の `TargetAttributes` に、手動で `SystemCapabilities → com.apple.WeatherKit → enabled = 1` を復元する。
+2. `TripDataHub.xcodeproj/project.pbxproj` にこの WeatherKit block が正確に1つだけ存在することを確認する。
+3. Widgetの署名 entitlement sourceである `TripDataCountdownWidgetExtension/TripDataCountdownWidgetExtension.entitlements` に `com.apple.developer.weatherkit = true` が残っていることを確認する。
+4. generated project の全差分をreviewし、意図しない normalization / scheme差分を含めない。
+
+checked-in `.xcodeproj` は引き続き Release source of truth だが、これは「再生成禁止」ではなく、上記post-generation restoreと差分確認を省略してはならないという運用制約である。
+
+**残る恒久課題**: XcodeGen version pin、generation wrapper、spec ownership、post-generation normalization、およびCI diff gateを一つの再現性プロジェクトとして決めること。
 
 **再評価条件**: standalone XcodeGen reproducibility project を着手するとき。CI を組むとき、または XcodeGen を次に更新するときが契機になる。
 

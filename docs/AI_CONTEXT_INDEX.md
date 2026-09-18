@@ -43,7 +43,7 @@ This is the routing layer for AI sessions working on TripDataHub. It tells you w
 - `docs/SWE_INSTRUCTION_LIVE_ACTIVITY_LAYOUT_V2.md` — **retired** historical Live Activity instruction; do not restore it
 - `docs/SWE_INSTRUCTION_IOS18_BASELINE_AND_T50.md` — historical iOS 18 / Live Activity context; ADR-004 and INV-021 supersede its Activity requirements
 - `docs/SWE_INSTRUCTION_PRIORITY2_SIMULATOR_TRIAGE.md` — historical/superseded 2026-08-17 triage procedure; current status is in `DEVICE_VERIFICATION_CHECKLIST.md`
-- `docs/FOLLOW_UPS.md` — register of deliberately deferred items: F-1 duration format divergence; F-2 Widget format; F-3 DI nightly automation; F-4 CI signing/Simulator entitlements; F-5 Print Preview wording; F-6 retired in-flight-progress proposal pending a trustworthy realtime source; F-7 XcodeGen version drift; F-8 Info.plist/build-setting duplication; F-9 Home Screen Widget visual acceptance
+- `docs/FOLLOW_UPS.md` — register of follow-ups and operating constraints: F-1 duration format divergence; F-2 Widget format; F-3 DI nightly automation; F-4 CI signing/Simulator entitlements; F-5 Print Preview wording; F-6 retired in-flight-progress proposal pending a trustworthy realtime source; F-7 XcodeGen post-generation WeatherKit restoration; F-8 Info.plist/build-setting duplication; F-9 Home Screen Widget visual acceptance
 
 ## If Touching Manual Operational / Personal Events
 

@@ -1,6 +1,6 @@
 name: TripDataHub
 options:
-  minimumXcodeGenVersion: 2.44.0
+  minimumXcodeGenVersion: 2.46.0
 settings:
   base:
     SWIFT_VERSION: 5.9
@@ -120,10 +120,13 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 54WZM2U9MK
         SKIP_INSTALL: YES
-    # WeatherKit is requested only by this extension. Its entitlement is maintained in the
-    # checked-in entitlements file and mirrored in the checked-in project TargetAttributes.
-    # XcodeGen 2.46.0 cannot safely serialize nested SystemCapabilities, so do not duplicate the
-    # malformed target attribute here; see the repository's F-7 reproducibility constraint.
+    # WeatherKit is requested only by this extension. Its signing source is the checked-in
+    # TripDataCountdownWidgetExtension.entitlements file. XcodeGen 2.46.0 cannot safely serialize
+    # the nested TargetAttributes SystemCapabilities block. After every `xcodegen generate`,
+    # manually restore exactly one TripDataCountdownWidgetExtension block in project.pbxproj:
+    # SystemCapabilities -> com.apple.WeatherKit -> enabled = 1. Then verify the entitlement still
+    # contains com.apple.developer.weatherkit = true. Full pbxproj idempotency is not claimed;
+    # see the repository's F-7 post-generation workflow.
     # No dependency on TripDataHub — see the note on the Share Action target.
 
   TripDataHubTests:
