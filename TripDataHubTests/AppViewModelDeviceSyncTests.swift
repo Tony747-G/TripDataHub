@@ -66,6 +66,135 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertEqual(uploaded?.count, 0)
     }
 
+    func test_InboxProvenanceSuppressesAggregateAndSelfClearsWithoutNegationMatching() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxProvenance-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jsonURL = directory.appendingPathComponent("canonical.json")
+        let payload = try XCTUnwrap(makeImportDraft(legCount: 2).jsonPayload)
+        try JSONEncoder().encode(payload.replacingSource(with: "tdh-export-inbox"))
+            .write(to: jsonURL, options: .atomic)
+
+        let deviceService = FakeDeviceScheduleCloudKitService()
+        let inboxVM = makeViewModel(
+            deviceService: deviceService,
+            crewAccessImportsDirectory: directory
+        )
+        setVerifiedIdentity(on: inboxVM)
+        inboxVM.crewAccessSchedules = [makeSchedule(id: "CA26-06-INBOX")]
+        let suppressed = await inboxVM.uploadDeviceScheduleIfNeeded(reason: "inbox provenance")
+
+        XCTAssertFalse(suppressed)
+        var uploadCount = await deviceService.uploadCallCount
+        XCTAssertEqual(uploadCount, 0)
+
+        try JSONEncoder().encode(payload.replacingSource(with: "not-tdh-export-inbox"))
+            .write(to: jsonURL, options: .atomic)
+        let nonInboxVM = makeViewModel(
+            deviceService: deviceService,
+            crewAccessImportsDirectory: directory
+        )
+        setVerifiedIdentity(on: nonInboxVM)
+        nonInboxVM.crewAccessSchedules = [makeSchedule(id: "CA26-06-NONINBOX")]
+        let exactNonMatchUploaded = await nonInboxVM.uploadDeviceScheduleIfNeeded(
+            reason: "exact provenance non-match"
+        )
+
+        XCTAssertTrue(exactNonMatchUploaded)
+        uploadCount = await deviceService.uploadCallCount
+        XCTAssertEqual(uploadCount, 1)
+
+        try Data("unreadable".utf8).write(to: jsonURL, options: .atomic)
+        let indeterminateVM = makeViewModel(
+            deviceService: deviceService,
+            crewAccessImportsDirectory: directory
+        )
+        setVerifiedIdentity(on: indeterminateVM)
+        indeterminateVM.crewAccessSchedules = [makeSchedule(id: "CA26-06-INDETERMINATE")]
+        let indeterminateSuppressed = await indeterminateVM.uploadDeviceScheduleIfNeeded(
+            reason: "indeterminate provenance"
+        )
+
+        XCTAssertFalse(indeterminateSuppressed)
+        uploadCount = await deviceService.uploadCallCount
+        XCTAssertEqual(uploadCount, 1)
+
+        try FileManager.default.removeItem(at: jsonURL)
+        let clearedVM = makeViewModel(
+            deviceService: deviceService,
+            crewAccessImportsDirectory: directory
+        )
+        setVerifiedIdentity(on: clearedVM)
+        clearedVM.crewAccessSchedules = [makeSchedule(id: "CA26-06-CLEARED")]
+        let resumed = await clearedVM.uploadDeviceScheduleIfNeeded(reason: "provenance cleared")
+
+        XCTAssertTrue(resumed)
+        uploadCount = await deviceService.uploadCallCount
+        XCTAssertEqual(uploadCount, 2)
+    }
+
+    func test_InboxProvenanceSuppressesEveryPublicPublisherAndAllResumeAfterRemoval() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxPublicOrchestration-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jsonURL = directory.appendingPathComponent("canonical.json")
+        let basePayload = try XCTUnwrap(makeImportDraft(legCount: 2).jsonPayload)
+        let inboxPayload = basePayload.replacingSource(with: PendingImportSource.tdhExportInbox.rawValue)
+        try JSONEncoder().encode(inboxPayload).write(to: jsonURL, options: .atomic)
+
+        let friendService = RecordingFriendCloudKitService()
+        let deviceService = FakeDeviceScheduleCloudKitService()
+        let fileService = RecordingCrewAccessImportCloudKitService()
+        let vm = makeViewModel(
+            importService: NoopImportService(),
+            crewAccessImportsDirectory: directory,
+            crewAccessImportCloudKitService: fileService,
+            friendScheduleCloudKitService: friendService,
+            deviceScheduleCloudKitService: deviceService
+        )
+        setVerifiedIdentity(on: vm)
+        vm.isScheduleSharingEnabled = true
+        vm.crewAccessSchedules = [makeSchedule(id: "CA26-06-PUBLIC1")]
+
+        await vm.uploadSharedScheduleIfNeeded(reason: "inbox provenance")
+        let deviceSuppressed = await vm.uploadDeviceScheduleIfNeeded(reason: "inbox provenance")
+        let perFileSuppressed = await vm.uploadCrewAccessImportFile(at: jsonURL, json: inboxPayload)
+        let tombstoneSuppressed = await vm.tombstoneCrewAccessImportFiles(fileNames: [jsonURL.lastPathComponent])
+        let suppressedFriendCounts = await friendService.counts()
+        let suppressedDeviceCount = await deviceService.uploadCallCount
+        let suppressedFileUploads = await fileService.uploadCount()
+        let suppressedTombstones = await fileService.tombstoneCount()
+        XCTAssertEqual(suppressedFriendCounts.shared, 0)
+        XCTAssertEqual(suppressedFriendCounts.web, 0)
+        XCTAssertFalse(deviceSuppressed)
+        XCTAssertEqual(suppressedDeviceCount, 0)
+        XCTAssertTrue(perFileSuppressed, "an intentional no-op is a successful per-file outcome")
+        XCTAssertEqual(suppressedFileUploads, 0)
+        XCTAssertFalse(tombstoneSuppressed)
+        XCTAssertEqual(suppressedTombstones, 0)
+
+        let normalPayload = basePayload.replacingSource(with: "crewaccess-pdf")
+        try JSONEncoder().encode(normalPayload).write(to: jsonURL, options: .atomic)
+        await vm.uploadSharedScheduleIfNeeded(reason: "provenance removed")
+        let devicePublished = await vm.uploadDeviceScheduleIfNeeded(reason: "provenance removed")
+        let perFilePublished = await vm.uploadCrewAccessImportFile(at: jsonURL, json: normalPayload)
+        let tombstonePublished = await vm.tombstoneCrewAccessImportFiles(fileNames: [jsonURL.lastPathComponent])
+        let resumedFriendCounts = await friendService.counts()
+        let resumedDeviceCount = await deviceService.uploadCallCount
+        let resumedFileUploads = await fileService.uploadCount()
+        let resumedTombstones = await fileService.tombstoneCount()
+        XCTAssertEqual(resumedFriendCounts.shared, 1)
+        XCTAssertEqual(resumedFriendCounts.web, 1)
+        XCTAssertTrue(devicePublished)
+        XCTAssertEqual(resumedDeviceCount, 1)
+        XCTAssertTrue(perFilePublished)
+        XCTAssertEqual(resumedFileUploads, 1)
+        XCTAssertTrue(tombstonePublished)
+        XCTAssertEqual(resumedTombstones, 1)
+    }
+
     // MARK: - Fetch: newer remote replaces local
 
     func test_fetchLegacyFallback_appliesSnapshotWhenTimelineIsEmpty() async throws {
@@ -632,6 +761,18 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             keychainService: EmptyKeychainService(),
             syncStateDefaults: syncStateDefaults
         )
+        vm.verifiedIdentity = VerifiedIdentityProfile(
+            cloudKitRecordName: "_test_record",
+            name: "Test Pilot",
+            gemsID: "5550001",
+            domicile: "ANC",
+            equipment: "747",
+            seat: "CA",
+            dateOfHire: "2000-01-01",
+            isAdminEligible: false,
+            adminPolicyFingerprint: nil,
+            verifiedAt: Date()
+        )
 
         let sampleURL = repositoryRootURL()
             .appendingPathComponent("web")
@@ -677,6 +818,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             crewAccessImportCloudKitService: NoopCrewAccessImportCloudKitService(),
             keychainService: EmptyKeychainService()
         )
+        setVerifiedIdentity(on: vm)
 
         let payload = makeCrewAccessJSON(
             tripId: "B00001",
@@ -1342,7 +1484,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertEqual(service.callCount, 1)
     }
 
-    func test_TDHExportInboxPreviewCannotConfirmAndDismissDoesNotPersistCanonicalState() async throws {
+    func test_TDHExportInboxPreviewRequiresBoundCloudKitContextAndDismissDoesNotPersistCanonicalState() async throws {
         let suite = "AppViewModelDeviceSyncTests.InboxPreview.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
@@ -1357,8 +1499,8 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             source: .tdhExportInbox
         )
         XCTAssertEqual(result, .previewReady)
-        XCTAssertTrue(ImportPreviewActionPolicy.isPreviewOnly(.tdhExportInbox))
-        XCTAssertFalse(
+        XCTAssertFalse(ImportPreviewActionPolicy.isPreviewOnly(.tdhExportInbox))
+        XCTAssertTrue(
             ImportPreviewActionPolicy.canPresentReplacementConfirmation(
                 source: .tdhExportInbox,
                 replacementCount: 1
@@ -1376,7 +1518,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertEqual(ledger.suppressionState(for: fingerprint(payload)), .dismissed)
     }
 
-    func test_TDHExportInboxPreviewDismissalRequestsAnotherRefresh() async {
+    func test_TDHExportInboxPreviewDismissalDoesNotRequestAnotherRefresh() async {
         let counter = TDHExportInboxRefreshCounter()
         let inboxService = TDHExportInboxCloudKitService(
             isFeatureEnabled: { true },
@@ -1409,13 +1551,667 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         )
 
         await vm.discardPendingImport()
-        for _ in 0..<100 {
-            if await counter.value() > 0 { break }
-            await Task.yield()
-        }
-
         let refreshCount = await counter.value()
-        XCTAssertEqual(refreshCount, 1)
+        XCTAssertEqual(refreshCount, 0)
+    }
+
+    func test_ReconcileWithoutVerifiedDomicileDoesNotUseDefault() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let payload = try XCTUnwrap(makeImportDraft(legCount: 2).jsonPayload)
+        try JSONEncoder().encode(payload).write(
+            to: directory.appendingPathComponent("candidate.json"),
+            options: .atomic
+        )
+        let vm = makeViewModel(
+            importService: FixedImportService(draft: makeImportDraft(legCount: 2)),
+            crewAccessImportsDirectory: directory
+        )
+
+        await vm.reconcileCrewAccessSchedulesWithImportFiles()
+
+        XCTAssertTrue(vm.crewAccessSchedules.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("candidate.json").path
+        ))
+    }
+
+    func test_InboxCleanupPendingAttemptsOnceAndBlocksScan() async throws {
+        let accountDigest = String(repeating: "a", count: 64)
+        let entry = TDHExportInboxCleanupEntry(
+            recordName: "tdh_pdf_test",
+            zoneName: TDHExportInboxCloudKitContract.zoneName,
+            accountIdentityDigest: accountDigest
+        )
+        let store = InboxCleanupMemoryStore(entries: [entry])
+        let deleteClient = InboxDeleteSpy(
+            digest: accountDigest,
+            outcomes: [.retryable(code: "networkUnavailable", retryAfter: 12)]
+        )
+        let scanCounter = TDHExportInboxRefreshCounter()
+        let inboxService = TDHExportInboxCloudKitService(
+            isFeatureEnabled: { true },
+            now: { Date(timeIntervalSince1970: 0) },
+            minimumScanInterval: 0,
+            readZone: {
+                await scanCounter.increment()
+                return .success(())
+            },
+            readChanges: { _, _, _ in
+                .success(TDHExportInboxRecordZonePage(
+                    modificationResultsByID: [:],
+                    nextCursor: .test(0),
+                    moreComing: false
+                ))
+            },
+            readRecords: { _, _ in .success([:]) }
+        )
+        let vm = makeViewModel(
+            importService: FixedImportService(draft: makeImportDraft(legCount: 2)),
+            tdhExportInboxCloudKitService: inboxService,
+            tdhExportInboxCleanupStore: store,
+            tdhExportInboxDeleteClient: deleteClient
+        )
+
+        let outcome = await vm.refreshTDHExportInbox(trigger: .debugManual)
+
+        XCTAssertEqual(outcome, .cleanupPending)
+        let deleteCalls = await deleteClient.callCount()
+        let scanCalls = await scanCounter.value()
+        let retainedEntries = await store.entries()
+        XCTAssertEqual(deleteCalls, 1)
+        XCTAssertEqual(scanCalls, 0)
+        XCTAssertEqual(retainedEntries, [entry])
+    }
+
+    func test_InboxConfirmJournalsThenDeletesExactRecordWithoutPublicUpload() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let pdf = Data("%PDF-1.7\nsynthetic inbox commit\n%%EOF".utf8)
+        let recordID = CKRecord.ID(
+            recordName: TDHExportInboxValidator.recordName(for: pdf),
+            zoneID: TDHExportInboxCloudKitContract.zoneID
+        )
+        let snapshot = TDHExportInboxRecordSnapshot(
+            recordID: recordID,
+            recordType: TDHExportInboxCloudKitContract.recordType,
+            creationDate: Date(timeIntervalSince1970: 1),
+            recordChangeTag: "change-tag-1",
+            byteCount: .int64(Int64(pdf.count)),
+            protocolVersion: .int64(1),
+            contentType: .string("application/pdf"),
+            payload: .data(pdf)
+        )
+        let inboxService = TDHExportInboxCloudKitService(
+            isFeatureEnabled: { true },
+            now: { Date(timeIntervalSince1970: 2) },
+            minimumScanInterval: 0,
+            readZone: { .success(()) },
+            readChanges: { _, _, _ in
+                .success(TDHExportInboxRecordZonePage(
+                    modificationResultsByID: [recordID: .success(snapshot)],
+                    nextCursor: .test(0),
+                    moreComing: false
+                ))
+            },
+            readRecords: { _, _ in [recordID: .success(snapshot)].asSuccess }
+        )
+        let digest = String(repeating: "b", count: 64)
+        let store = InboxCleanupMemoryStore()
+        let deleteClient = InboxDeleteSpy(digest: digest, outcomes: [.deleted])
+        let publicCloud = RecordingCrewAccessImportCloudKitService()
+        let vm = makeViewModel(
+            importService: FixedImportService(draft: makeImportDraft(legCount: 2)),
+            tdhExportInboxCloudKitService: inboxService,
+            crewAccessImportsDirectory: directory,
+            tdhExportInboxCleanupStore: store,
+            tdhExportInboxDeleteClient: deleteClient,
+            crewAccessImportCloudKitService: publicCloud
+        )
+        vm.verifiedIdentity = VerifiedIdentityProfile(
+            cloudKitRecordName: "_test",
+            name: "Test Pilot",
+            gemsID: "5550001",
+            domicile: "ANC",
+            equipment: "747",
+            seat: "CA",
+            dateOfHire: "2000-01-01",
+            isAdminEligible: false,
+            adminPolicyFingerprint: nil,
+            verifiedAt: Date()
+        )
+
+        let refreshOutcome = await vm.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await vm.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertTrue(confirmed)
+
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let jsonURL = try XCTUnwrap(files.first { $0.pathExtension == "json" })
+        let payload = try JSONDecoder().decode(CrewAccessTripJSON.self, from: Data(contentsOf: jsonURL))
+        let remainingEntries = await store.entries()
+        XCTAssertEqual(payload.source, PendingImportSource.tdhExportInbox.rawValue)
+        XCTAssertTrue(remainingEntries.isEmpty)
+        let deleteCalls = await deleteClient.callCount()
+        let uploadCalls = await publicCloud.uploadCount()
+        let tombstoneCalls = await publicCloud.tombstoneCount()
+        XCTAssertEqual(deleteCalls, 1)
+        XCTAssertEqual(uploadCalls, 0)
+        XCTAssertEqual(tombstoneCalls, 0)
+    }
+
+    func test_InboxPostVerificationCrashRollsBackBeforeJournalWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxPostVerificationCrash-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = InboxCleanupMemoryStore()
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "c", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            inboxPostVerificationFaultInjector: { _ in throw InboxCommitInjectedError.crash }
+        )
+
+        let refreshOutcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertFalse(confirmed)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }.isEmpty)
+        let journalEntries = await store.entries()
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertTrue(journalEntries.isEmpty)
+        XCTAssertEqual(deleteCalls, 0)
+    }
+
+    func test_InboxConfirmRejectsSchemaV1ActualOnlyPredecessorBeforeCanonicalWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxLegacyActualLeak-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let predecessor = makeCrewAccessJSON(
+            tripId: "ACTUAL1",
+            tripInformationDate: "14Sep2026",
+            startUtc: "2026-09-14T18:00:00Z",
+            endUtc: "2026-09-14T22:00:00Z",
+            itemCount: 2,
+            schemaVersion: 1,
+            hasScheduledTimes: false
+        )
+        let predecessorURL = directory.appendingPathComponent("legacy-actual-only.json")
+        let predecessorData = try JSONEncoder().encode(predecessor)
+        try predecessorData.write(to: predecessorURL, options: .atomic)
+
+        let store = InboxCleanupMemoryStore()
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "1", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            draft: makeActualOnlyImportDraft()
+        )
+
+        let refreshOutcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertFalse(confirmed)
+
+        let jsonFiles = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }
+        XCTAssertEqual(jsonFiles, [predecessorURL])
+        XCTAssertEqual(try Data(contentsOf: predecessorURL), predecessorData)
+        let journalEntries = await store.entries()
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertTrue(journalEntries.isEmpty)
+        XCTAssertEqual(deleteCalls, 0)
+    }
+
+    func test_InboxConfirmRejectsActualOnlyIdentityBeforeFirstWrite() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxActualOnly-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = InboxCleanupMemoryStore()
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "2", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            draft: makeActualOnlyImportDraft(tripID: "ACTUAL2")
+        )
+
+        let refreshOutcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertFalse(confirmed)
+        let jsonFiles = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }) ?? []
+        XCTAssertTrue(jsonFiles.isEmpty)
+        let journalEntries = await store.entries()
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertTrue(journalEntries.isEmpty)
+        XCTAssertEqual(deleteCalls, 0)
+    }
+
+    func test_PublicRecordIdentityUsesScheduledBidPeriodAndLegacyOutboxOnlyWhenPreexisting() throws {
+        let payload = makeCrewAccessJSON(
+            tripId: "40303",
+            tripInformationDate: "2026-06-01",
+            startUtc: "2026-09-14T18:00:00Z",
+            endUtc: "2026-09-14T22:00:00Z",
+            schemaVersion: 2
+        )
+        let record = CrewAccessImportCloudKitRecord(
+            fileName: "cross-bp.json",
+            jsonData: try JSONEncoder().encode(payload),
+            tripInformationDate: payload.tripInformationDate,
+            firstDepartureUTC: payload.items.first?.startUtc,
+            updatedAt: Date(),
+            deletedAt: nil
+        )
+        let strict = try AppViewModel.strictScheduledCrewAccessTripKey(
+            payload: payload,
+            domicile: "ANC"
+        )
+        let possibleLegacyKeys = Set((1...13).map { String(format: "26%02d:40303", $0) })
+            .subtracting([strict])
+        let legacy = try XCTUnwrap(AppViewModel.crewAccessDeletionIntentKey(
+            fromCloudKitRecord: record,
+            domicile: "ANC",
+            existingIntentKeys: possibleLegacyKeys
+        ))
+        XCTAssertNotEqual(strict, legacy, "test data must cross a Bid Period boundary")
+        XCTAssertEqual(
+            AppViewModel.crewAccessTripKey(fromCloudKitRecord: record, domicile: "ANC"),
+            strict
+        )
+        XCTAssertEqual(
+            AppViewModel.crewAccessDeletionIntentKey(
+                fromCloudKitRecord: record,
+                domicile: "ANC",
+                existingIntentKeys: [strict]
+            ),
+            strict
+        )
+        XCTAssertEqual(
+            AppViewModel.crewAccessDeletionIntentKey(
+                fromCloudKitRecord: record,
+                domicile: "ANC",
+                existingIntentKeys: [legacy]
+            ),
+            legacy,
+            "already-persisted legacy entries remain flushable"
+        )
+        XCTAssertNil(AppViewModel.crewAccessDeletionIntentKey(
+            fromCloudKitRecord: record,
+            domicile: "ANC",
+            existingIntentKeys: []
+        ))
+    }
+
+    func test_NewDeletionOutboxEntryUsesStrictScheduledIdentity() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StrictDeleteOutbox-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "AppViewModelDeviceSyncTests.StrictDelete.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let payload = makeCrewAccessJSON(
+            tripId: "STRICT1",
+            tripInformationDate: "01Jun2026",
+            startUtc: "2026-09-14T18:00:00Z",
+            endUtc: "2026-09-14T22:00:00Z",
+            schemaVersion: 2
+        )
+        try JSONEncoder().encode(payload).write(
+            to: directory.appendingPathComponent("legacy-name.json"),
+            options: .atomic
+        )
+        let vm = makeViewModel(
+            importService: NoopImportService(),
+            crewAccessImportsDirectory: directory,
+            crewAccessImportCloudKitService: FailingCrewAccessImportCloudKitService(),
+            syncStateDefaults: defaults
+        )
+        setVerifiedIdentity(on: vm)
+        vm.crewAccessSchedules = [makeSchedule(
+            id: "CA26-09-STRICT1",
+            pairing: "STRICT1",
+            depUTC: "2026-09-14T18:00:00Z",
+            arrUTC: "2026-09-14T22:00:00Z",
+            legCount: 2
+        )]
+        let expected = try AppViewModel.strictScheduledCrewAccessTripKey(
+            payload: payload,
+            domicile: "ANC"
+        )
+
+        await vm.deleteCrewAccessTrips(ids: Set(vm.crewAccessSchedules.map(\.id)))
+
+        let stored = try XCTUnwrap(
+            defaults.dictionary(forKey: "deleted_crewaccess_trip_intents_v2")
+        )
+        XCTAssertEqual(Set(stored.keys), [expected])
+    }
+
+    func test_UnverifiedDomicilePreventsDestructiveDeleteAndOutboxEnqueue() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UnverifiedDelete-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "AppViewModelDeviceSyncTests.UnverifiedDelete.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let payload = makeCrewAccessJSON(
+            tripId: "NODOMICILE",
+            tripInformationDate: "01Jun2026",
+            startUtc: "2026-09-14T18:00:00Z",
+            endUtc: "2026-09-14T22:00:00Z",
+            schemaVersion: 2
+        )
+        let fileURL = directory.appendingPathComponent("unverified.json")
+        try JSONEncoder().encode(payload).write(to: fileURL, options: .atomic)
+        let vm = makeViewModel(
+            importService: NoopImportService(),
+            crewAccessImportsDirectory: directory,
+            crewAccessImportCloudKitService: FailingCrewAccessImportCloudKitService(),
+            syncStateDefaults: defaults
+        )
+        vm.crewAccessSchedules = [makeSchedule(
+            id: "CA26-09-NODOMICILE",
+            pairing: "NODOMICILE",
+            depUTC: "2026-09-14T18:00:00Z",
+            arrUTC: "2026-09-14T22:00:00Z"
+        )]
+
+        await vm.deleteCrewAccessTrips(ids: Set(vm.crewAccessSchedules.map(\.id)))
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(vm.crewAccessSchedules.count, 1)
+        XCTAssertTrue(
+            (defaults.dictionary(forKey: "deleted_crewaccess_trip_intents_v2") ?? [:]).isEmpty
+        )
+    }
+
+    func test_InboxVerificationFailureLeavesDurableSideEffectsUntouched() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxRollbackSideEffects-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let oldPayload = makeCrewAccessJSON(
+            tripId: "OLD001",
+            tripInformationDate: "01Jun2026",
+            startUtc: "2026-06-01T08:00:00Z",
+            endUtc: "2026-06-01T10:00:00Z"
+        )
+        let oldURL = directory.appendingPathComponent("old-retention-candidate.json")
+        let oldData = try JSONEncoder().encode(oldPayload)
+        try oldData.write(to: oldURL, options: .atomic)
+
+        let suite = "AppViewModelDeviceSyncTests.SideEffects.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["2605:OLD001": Date().timeIntervalSince1970], forKey: "deleted_crewaccess_trip_intents_v2")
+        defaults.set(["already-confirmed"], forKey: "crewaccess_confirmed_import_fingerprints_v1")
+        let defaultsBefore = defaults.dictionaryRepresentation()
+        let ledger = ImportFingerprintLedger(defaults: defaults)
+        let cache = CountingCacheService()
+        let notifications = RecordingNotificationService()
+        let store = InboxCleanupMemoryStore()
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "3", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            ledger: ledger,
+            syncStateDefaults: defaults,
+            cacheService: cache,
+            notificationService: notifications,
+            importCommitVerificationFaultInjector: { _ in throw InboxCommitInjectedError.crash }
+        )
+
+        let refreshOutcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertFalse(confirmed)
+
+        XCTAssertEqual(try Data(contentsOf: oldURL), oldData)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" },
+            [oldURL]
+        )
+        XCTAssertTrue(NSDictionary(dictionary: defaults.dictionaryRepresentation()).isEqual(to: defaultsBefore))
+        XCTAssertEqual(cache.saveCount, 0)
+        let notificationRequests = await notifications.requests
+        let journalEntries = await store.entries()
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertTrue(notificationRequests.isEmpty)
+        XCTAssertTrue(journalEntries.isEmpty)
+        XCTAssertEqual(deleteCalls, 0)
+        XCTAssertNil(ledger.suppressionState(for: fingerprint(harness.pdf)))
+    }
+
+    func test_InboxPostVerificationFaultCanRepreviewAndConvergeToOneCanonicalFile() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxCrashRetry-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fault = OneShotInboxCommitFault()
+        let store = InboxCleanupMemoryStore()
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "4", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            inboxPostVerificationFaultInjector: { _ in try fault.throwOnce() }
+        )
+
+        let firstRefresh = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let firstConfirm = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        let firstJournal = await store.entries()
+        let firstDeleteCalls = await deleteClient.callCount()
+        XCTAssertEqual(firstRefresh, .previewReady)
+        XCTAssertFalse(firstConfirm)
+        XCTAssertTrue(firstJournal.isEmpty)
+        XCTAssertEqual(firstDeleteCalls, 0)
+
+        let secondRefresh = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let secondConfirm = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertEqual(secondRefresh, .previewReady)
+        XCTAssertTrue(secondConfirm)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }.count,
+            1
+        )
+        let finalJournal = await store.entries()
+        let finalDeleteCalls = await deleteClient.callCount()
+        XCTAssertTrue(finalJournal.isEmpty)
+        XCTAssertEqual(finalDeleteCalls, 1)
+    }
+
+    func test_InboxCleanupZoneGoneIsSingleFlightAndLogsOnlyShortAccountTag() async throws {
+        let digest = String(repeating: "abcdef0123456789", count: 4)
+        let entry = TDHExportInboxCleanupEntry(
+            recordName: "tdh_pdf_overlap",
+            zoneName: TDHExportInboxCloudKitContract.zoneName,
+            accountIdentityDigest: digest
+        )
+        let store = InboxCleanupMemoryStore(entries: [entry])
+        let deleteClient = BlockingInboxDeleteSpy(
+            digest: digest,
+            outcome: .zoneGone(code: "zoneNotFound")
+        )
+        let diagnosticDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxDiagnostics-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: diagnosticDirectory) }
+        let diagnostics = SyncDiagnosticsLog(directory: diagnosticDirectory)
+        let vm = makeViewModel(
+            importService: FixedImportService(draft: makeImportDraft(legCount: 2)),
+            tdhExportInboxCleanupStore: store,
+            tdhExportInboxDeleteClient: deleteClient,
+            diagnostics: diagnostics
+        )
+
+        let first = Task { await vm.retryTDHExportInboxCleanup() }
+        await deleteClient.waitUntilStarted()
+        let second = Task { await vm.retryTDHExportInboxCleanup() }
+        await Task.yield()
+        await deleteClient.release()
+
+        let firstResult = await first.value
+        let secondResult = await second.value
+        let deleteCalls = await deleteClient.callCount()
+        let journalEntries = await store.entries()
+        XCTAssertTrue(firstResult)
+        XCTAssertTrue(secondResult)
+        XCTAssertEqual(deleteCalls, 1)
+        XCTAssertTrue(journalEntries.isEmpty)
+        let diagnostic = try XCTUnwrap(
+            diagnostics.entries.last { $0.code == SyncDiagnosticCode.inboxZoneMissingOrReset.rawValue }
+        )
+        XCTAssertEqual(diagnostic.fields["reason"], "zoneNotFound")
+        XCTAssertEqual(diagnostic.fields["accountTag"], String(digest.prefix(8)))
+        XCTAssertFalse(diagnostics.exportText().contains(digest))
+    }
+
+    func test_TwoDevicesConfirmCachedPrivateInboxPayloadAndSecondDeleteIsAlreadyGone() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxTwoDevice-\(UUID().uuidString)", isDirectory: true)
+        let directoryA = root.appendingPathComponent("A", isDirectory: true)
+        let directoryB = root.appendingPathComponent("B", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let deleteClient = SharedInboxDeleteClient(digest: String(repeating: "5", count: 64))
+        let storeA = InboxCleanupMemoryStore()
+        let storeB = InboxCleanupMemoryStore()
+        let deviceA = makeInboxCommitHarness(
+            directory: directoryA,
+            cleanupStore: storeA,
+            deleteClient: deleteClient
+        )
+        let deviceB = makeInboxCommitHarness(
+            directory: directoryB,
+            cleanupStore: storeB,
+            deleteClient: deleteClient
+        )
+
+        let previewA = await deviceA.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let previewB = await deviceB.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        XCTAssertEqual(previewA, .previewReady)
+        XCTAssertEqual(previewB, .previewReady)
+
+        let confirmedA = await deviceA.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        let confirmedB = await deviceB.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+        let deleteOutcomes = await deleteClient.outcomes()
+        XCTAssertTrue(confirmedA)
+        XCTAssertTrue(confirmedB)
+        XCTAssertEqual(deleteOutcomes, [.deleted, .alreadyGone])
+        for directory in [directoryA, directoryB] {
+            let jsonFiles = try FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: nil
+            ).filter { $0.pathExtension == "json" }
+            XCTAssertEqual(jsonFiles.count, 1)
+        }
+        let entriesA = await storeA.entries()
+        let entriesB = await storeB.entries()
+        XCTAssertTrue(entriesA.isEmpty)
+        XCTAssertTrue(entriesB.isEmpty)
+    }
+
+    func test_InboxJournalWriteFailureRollsBackCanonicalImport() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxJournalFailure-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FailingInboxCleanupStore()
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "d", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient
+        )
+
+        let refreshOutcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertFalse(confirmed)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }.isEmpty)
+        XCTAssertTrue(harness.viewModel.crewAccessSchedules.isEmpty)
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertEqual(deleteCalls, 0)
+    }
+
+    func test_InboxJournalIsDurableBeforeDeleteAndDeleteFailureKeepsConsumedLedger() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxDeleteFailure-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suiteName = "AppViewModelDeviceSyncTests.InboxDeleteFailure.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let ledger = ImportFingerprintLedger(defaults: defaults)
+        let events = InboxCleanupEventRecorder()
+        let store = InboxCleanupMemoryStore(events: events)
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "e", count: 64),
+            outcomes: [.retryable(code: "networkUnavailable", retryAfter: 9)],
+            events: events
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            ledger: ledger
+        )
+
+        let refreshOutcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+        let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+
+        XCTAssertEqual(refreshOutcome, .previewReady)
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(events.values(), ["journal", "delete"])
+        let journalEntries = await store.entries()
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertEqual(journalEntries.count, 1)
+        XCTAssertEqual(ledger.suppressionState(for: fingerprint(harness.pdf)), .consumed)
+        XCTAssertEqual(deleteCalls, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }.count, 1)
     }
 
     func test_distinctPDFIsParkedFIFOWhilePreviewIsActive() async throws {
@@ -1455,24 +2251,18 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         try Data("%PDF-1.7 second".utf8).write(to: secondURL)
 
         vm.queueExternalOpenURL(firstURL)
-        for _ in 0..<500 {
-            if vm.pendingImport != nil { break }
-            await Task.yield()
-        }
+        await waitUntil { vm.pendingImport != nil }
         let firstPreviewID = try XCTUnwrap(vm.pendingImport?.id)
 
         vm.queueExternalOpenURL(secondURL)
-        for _ in 0..<500 {
-            if vm.hasQueuedImport { break }
-            await Task.yield()
-        }
+        await waitUntil { vm.hasQueuedImport }
         XCTAssertTrue(vm.hasQueuedImport)
         XCTAssertEqual(vm.pendingImport?.id, firstPreviewID)
 
         await vm.discardPendingImport()
-        for _ in 0..<500 {
-            if let id = vm.pendingImport?.id, id != firstPreviewID { break }
-            await Task.yield()
+        await waitUntil {
+            guard let id = vm.pendingImport?.id else { return false }
+            return id != firstPreviewID
         }
 
         XCTAssertNotNil(vm.pendingImport)
@@ -1481,6 +2271,16 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func waitUntil(
+        timeout: TimeInterval = 1,
+        _ condition: @MainActor () -> Bool
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, !(await condition()) {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+    }
 
     private func clearCrewAccessOutboxState() {
         for key in crewAccessOutboxStateKeys {
@@ -1507,9 +2307,40 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
     }
 
     private func makeViewModel(
+        deviceService: DeviceScheduleCloudKitServicing,
+        crewAccessImportsDirectory: URL
+    ) -> AppViewModel {
+        AppViewModel(
+            syncService: NoopSyncService(),
+            authService: NoopAuthService(),
+            cacheService: InMemoryCacheService(),
+            notificationService: NoopNotificationService(),
+            crewAccessImportService: NoopImportService(),
+            friendScheduleCloudKitService: NoopFriendCloudKitService(),
+            gemsVerificationCloudKitService: NoopGEMSVerificationService(),
+            deviceScheduleCloudKitService: deviceService,
+            crewAccessImportCloudKitService: NoopCrewAccessImportCloudKitService(),
+            keychainService: EmptyKeychainService(),
+            crewAccessImportsDirectory: crewAccessImportsDirectory
+        )
+    }
+
+    private func makeViewModel(
         importService: CrewAccessPDFImportServiceProtocol,
         importFingerprintLedger: ImportFingerprintLedger? = nil,
-        tdhExportInboxCloudKitService: TDHExportInboxCloudKitService? = nil
+        tdhExportInboxCloudKitService: TDHExportInboxCloudKitService? = nil,
+        crewAccessImportsDirectory: URL? = nil,
+        tdhExportInboxCleanupStore: (any TDHExportInboxCleanupStoring)? = nil,
+        tdhExportInboxDeleteClient: (any TDHExportInboxDeleting)? = nil,
+        crewAccessImportCloudKitService: CrewAccessImportCloudKitServicing? = nil,
+        friendScheduleCloudKitService: FriendScheduleCloudKitServicing = NoopFriendCloudKitService(),
+        deviceScheduleCloudKitService: DeviceScheduleCloudKitServicing = FakeDeviceScheduleCloudKitService(),
+        syncStateDefaults: UserDefaults? = nil,
+        cacheService: ScheduleCacheServiceProtocol = InMemoryCacheService(),
+        notificationService: NextReportNotificationServiceProtocol = NoopNotificationService(),
+        importCommitVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
+        inboxPostVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
+        diagnostics: SyncDiagnosticsLog? = nil
     ) -> AppViewModel {
         let disabledInboxService = TDHExportInboxCloudKitService(
             isFeatureEnabled: { false },
@@ -1530,22 +2361,88 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         return AppViewModel(
             syncService: NoopSyncService(),
             authService: NoopAuthService(),
-            cacheService: InMemoryCacheService(),
-            notificationService: NoopNotificationService(),
+            cacheService: cacheService,
+            notificationService: notificationService,
             crewAccessImportService: importService,
-            friendScheduleCloudKitService: NoopFriendCloudKitService(),
+            friendScheduleCloudKitService: friendScheduleCloudKitService,
             gemsVerificationCloudKitService: NoopGEMSVerificationService(),
-            deviceScheduleCloudKitService: FakeDeviceScheduleCloudKitService(),
-            crewAccessImportCloudKitService: NoopCrewAccessImportCloudKitService(),
+            deviceScheduleCloudKitService: deviceScheduleCloudKitService,
+            crewAccessImportCloudKitService: crewAccessImportCloudKitService
+                ?? NoopCrewAccessImportCloudKitService(),
             tdhExportInboxCloudKitService: tdhExportInboxCloudKitService ?? disabledInboxService,
+            tdhExportInboxCleanupStore: tdhExportInboxCleanupStore,
+            tdhExportInboxDeleteClient: tdhExportInboxDeleteClient,
             keychainService: EmptyKeychainService(),
-            syncStateDefaults: UserDefaults(
+            syncStateDefaults: syncStateDefaults ?? UserDefaults(
                 suiteName: "AppViewModelDeviceSyncTests.Incomplete.\(UUID().uuidString)"
             )!,
             externalOpenCoordinator: ExternalOpenImportCoordinator(dedupTTL: 30),
             importFingerprintLedger: importFingerprintLedger,
-            crewAccessImportsDirectory: nil
+            importCommitVerificationFaultInjector: importCommitVerificationFaultInjector,
+            inboxPostVerificationFaultInjector: inboxPostVerificationFaultInjector,
+            crewAccessImportsDirectory: crewAccessImportsDirectory,
+            diagnostics: diagnostics
         )
+    }
+
+    private func makeInboxCommitHarness(
+        directory: URL,
+        cleanupStore: any TDHExportInboxCleanupStoring,
+        deleteClient: any TDHExportInboxDeleting,
+        draft: CrewAccessImportDraft? = nil,
+        ledger: ImportFingerprintLedger? = nil,
+        syncStateDefaults: UserDefaults? = nil,
+        cacheService: ScheduleCacheServiceProtocol = InMemoryCacheService(),
+        notificationService: NextReportNotificationServiceProtocol = NoopNotificationService(),
+        importCommitVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
+        inboxPostVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
+        diagnostics: SyncDiagnosticsLog? = nil
+    ) -> InboxCommitHarness {
+        let pdf = Data("%PDF-1.7\nsynthetic inbox durability\n%%EOF".utf8)
+        let recordID = CKRecord.ID(
+            recordName: TDHExportInboxValidator.recordName(for: pdf),
+            zoneID: TDHExportInboxCloudKitContract.zoneID
+        )
+        let snapshot = TDHExportInboxRecordSnapshot(
+            recordID: recordID,
+            recordType: TDHExportInboxCloudKitContract.recordType,
+            creationDate: Date(timeIntervalSince1970: 1),
+            recordChangeTag: "durability-change-tag",
+            byteCount: .int64(Int64(pdf.count)),
+            protocolVersion: .int64(1),
+            contentType: .string("application/pdf"),
+            payload: .data(pdf)
+        )
+        let inboxService = TDHExportInboxCloudKitService(
+            isFeatureEnabled: { true },
+            now: { Date(timeIntervalSince1970: 2) },
+            minimumScanInterval: 0,
+            readZone: { .success(()) },
+            readChanges: { _, _, _ in
+                .success(TDHExportInboxRecordZonePage(
+                    modificationResultsByID: [recordID: .success(snapshot)],
+                    nextCursor: .test(0),
+                    moreComing: false
+                ))
+            },
+            readRecords: { _, _ in [recordID: .success(snapshot)].asSuccess }
+        )
+        let viewModel = makeViewModel(
+            importService: FixedImportService(draft: draft ?? makeImportDraft(legCount: 2)),
+            importFingerprintLedger: ledger,
+            tdhExportInboxCloudKitService: inboxService,
+            crewAccessImportsDirectory: directory,
+            tdhExportInboxCleanupStore: cleanupStore,
+            tdhExportInboxDeleteClient: deleteClient,
+            syncStateDefaults: syncStateDefaults,
+            cacheService: cacheService,
+            notificationService: notificationService,
+            importCommitVerificationFaultInjector: importCommitVerificationFaultInjector,
+            inboxPostVerificationFaultInjector: inboxPostVerificationFaultInjector,
+            diagnostics: diagnostics
+        )
+        setVerifiedIdentity(on: viewModel)
+        return InboxCommitHarness(viewModel: viewModel, pdf: pdf)
     }
 
     private func importResult(
@@ -1638,6 +2535,40 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             warnings: [],
             errors: [],
             rawExtractStats: RawExtractStats(pageCount: 1, characterCount: 500, lineCount: 20)
+        )
+    }
+
+    private func makeActualOnlyImportDraft(
+        tripID: String = "ACTUAL1",
+        tripInformationDate: String = "14Sep2026",
+        departure: String = "2026-09-14T18:00:00Z",
+        arrival: String = "2026-09-14T22:00:00Z"
+    ) -> CrewAccessImportDraft {
+        CrewAccessImportDraft(
+            sourceFileName: "\(tripID).pdf",
+            tripId: tripID,
+            tripDate: tripInformationDate,
+            parsedSchedule: makeSchedule(
+                id: "CA26-09-\(tripID)",
+                pairing: tripID,
+                depUTC: departure,
+                arrUTC: arrival,
+                legCount: 2
+            ),
+            jsonPayload: makeCrewAccessJSON(
+                tripId: tripID,
+                tripInformationDate: tripInformationDate,
+                startUtc: departure,
+                endUtc: arrival,
+                itemCount: 2,
+                schemaVersion: 2,
+                hasScheduledTimes: false,
+                atdUtc: departure,
+                ataUtc: arrival
+            ),
+            warnings: [],
+            errors: [],
+            rawExtractStats: RawExtractStats(pageCount: 1, characterCount: 1, lineCount: 1)
         )
     }
 
@@ -1767,6 +2698,11 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         let importsDirectory: URL
     }
 
+    private struct InboxCommitHarness {
+        let viewModel: AppViewModel
+        let pdf: Data
+    }
+
     private func setVerifiedIdentity(on vm: AppViewModel, gemsID: String = "7793942") {
         let recordName = "_cloudkit_record_\(gemsID)"
         let identity = VerifiedIdentityProfile(
@@ -1842,10 +2778,14 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         tripInformationDate: String,
         startUtc: String,
         endUtc: String,
-        itemCount: Int = 1
+        itemCount: Int = 1,
+        schemaVersion: Int = 1,
+        hasScheduledTimes: Bool = true,
+        atdUtc: String? = nil,
+        ataUtc: String? = nil
     ) -> CrewAccessTripJSON {
         CrewAccessTripJSON(
-            schemaVersion: 1,
+            schemaVersion: schemaVersion,
             source: "crewaccess-pdf",
             sourceVersion: "test",
             mappingVersion: "test",
@@ -1874,10 +2814,10 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
                     timeDerivation: "test",
                     aircraft: "747",
                     block: "2:00",
-                    stdUtc: startUtc,
-                    staUtc: endUtc,
-                    atdUtc: nil,
-                    ataUtc: nil,
+                    stdUtc: hasScheduledTimes ? startUtc : nil,
+                    staUtc: hasScheduledTimes ? endUtc : nil,
+                    atdUtc: atdUtc,
+                    ataUtc: ataUtc,
                     tailNumber: nil
                 )
             }
@@ -2337,6 +3277,18 @@ private final class InMemoryCacheService: ScheduleCacheServiceProtocol {
     func clear() { stored = nil }
 }
 
+private final class CountingCacheService: ScheduleCacheServiceProtocol {
+    private(set) var saveCount = 0
+    private var stored: ScheduleCacheSnapshotV2?
+
+    func load() -> ScheduleCacheSnapshotV2? { stored }
+    func save(_ snapshot: ScheduleCacheSnapshotV2) throws {
+        saveCount += 1
+        stored = snapshot
+    }
+    func clear() { stored = nil }
+}
+
 private struct NoopNotificationService: NextReportNotificationServiceProtocol {
     func authorizationStatus() async -> UNAuthorizationStatus { .notDetermined }
     func requestAuthorization() async throws -> Bool { false }
@@ -2432,6 +3384,187 @@ private actor TDHExportInboxRefreshCounter {
     }
 }
 
+private actor InboxCleanupMemoryStore: TDHExportInboxCleanupStoring {
+    private var values: [TDHExportInboxCleanupEntry]
+    private let events: InboxCleanupEventRecorder?
+
+    init(
+        entries: [TDHExportInboxCleanupEntry] = [],
+        events: InboxCleanupEventRecorder? = nil
+    ) {
+        values = entries
+        self.events = events
+    }
+
+    func entries() -> [TDHExportInboxCleanupEntry] { values }
+    func insert(_ entry: TDHExportInboxCleanupEntry) {
+        events?.append("journal")
+        if !values.contains(entry) { values.append(entry) }
+    }
+    func remove(_ entry: TDHExportInboxCleanupEntry) { values.removeAll { $0 == entry } }
+}
+
+private enum InboxCommitInjectedError: Error {
+    case crash
+    case journalWrite
+}
+
+private actor FailingInboxCleanupStore: TDHExportInboxCleanupStoring {
+    func entries() -> [TDHExportInboxCleanupEntry] { [] }
+    func insert(_ entry: TDHExportInboxCleanupEntry) throws {
+        throw InboxCommitInjectedError.journalWrite
+    }
+    func remove(_ entry: TDHExportInboxCleanupEntry) {}
+}
+
+private final class InboxCleanupEventRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    func append(_ value: String) {
+        lock.lock()
+        recorded.append(value)
+        lock.unlock()
+    }
+
+    func values() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+}
+
+private final class OneShotInboxCommitFault: @unchecked Sendable {
+    private let lock = NSLock()
+    private var armed = true
+
+    func throwOnce() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if armed {
+            armed = false
+            throw InboxCommitInjectedError.crash
+        }
+    }
+}
+
+private actor InboxDeleteSpy: TDHExportInboxDeleting {
+    private let digest: String?
+    private var outcomes: [TDHExportInboxDeleteOutcome]
+    private var calls = 0
+    private let events: InboxCleanupEventRecorder?
+
+    init(
+        digest: String?,
+        outcomes: [TDHExportInboxDeleteOutcome],
+        events: InboxCleanupEventRecorder? = nil
+    ) {
+        self.digest = digest
+        self.outcomes = outcomes
+        self.events = events
+    }
+
+    func currentAccountIdentityDigest() -> String? { digest }
+
+    func delete(_ entry: TDHExportInboxCleanupEntry) -> TDHExportInboxDeleteOutcome {
+        calls += 1
+        events?.append("delete")
+        return outcomes.isEmpty ? .failed(code: "missing_outcome") : outcomes.removeFirst()
+    }
+
+    func callCount() -> Int { calls }
+}
+
+private actor BlockingInboxDeleteSpy: TDHExportInboxDeleting {
+    private let digest: String?
+    private let outcome: TDHExportInboxDeleteOutcome
+    private var calls = 0
+    private var started = false
+    private var released = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(digest: String?, outcome: TDHExportInboxDeleteOutcome) {
+        self.digest = digest
+        self.outcome = outcome
+    }
+
+    func currentAccountIdentityDigest() -> String? { digest }
+
+    func delete(_ entry: TDHExportInboxCleanupEntry) async -> TDHExportInboxDeleteOutcome {
+        calls += 1
+        started = true
+        let waiters = startWaiters
+        startWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+        if !released {
+            await withCheckedContinuation { continuation in
+                releaseWaiters.append(continuation)
+            }
+        }
+        return outcome
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startWaiters.append(continuation)
+        }
+    }
+
+    func release() {
+        released = true
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+    }
+
+    func callCount() -> Int { calls }
+}
+
+private actor SharedInboxDeleteClient: TDHExportInboxDeleting {
+    private let digest: String
+    private var deleted = false
+    private var recordedOutcomes: [TDHExportInboxDeleteOutcome] = []
+
+    init(digest: String) {
+        self.digest = digest
+    }
+
+    func currentAccountIdentityDigest() -> String? { digest }
+
+    func delete(_ entry: TDHExportInboxCleanupEntry) -> TDHExportInboxDeleteOutcome {
+        let outcome: TDHExportInboxDeleteOutcome = deleted ? .alreadyGone : .deleted
+        deleted = true
+        recordedOutcomes.append(outcome)
+        return outcome
+    }
+
+    func outcomes() -> [TDHExportInboxDeleteOutcome] { recordedOutcomes }
+}
+
+private extension Dictionary where Key == CKRecord.ID, Value == TDHExportInboxSnapshotResult {
+    var asSuccess: Result<Self, TDHExportInboxCloudKitFailure> { .success(self) }
+}
+
+private actor RecordingCrewAccessImportCloudKitService: CrewAccessImportCloudKitServicing {
+    private var uploads = 0
+    private var tombstones = 0
+
+    func uploadImportFile(
+        gemsID: String,
+        fileName: String,
+        jsonData: Data,
+        tripInformationDate: String?,
+        firstDepartureUTC: String?
+    ) { uploads += 1 }
+
+    func fetchImportFiles(gemsID: String) -> [CrewAccessImportCloudKitRecord] { [] }
+    func tombstoneImportFile(gemsID: String, fileName: String) { tombstones += 1 }
+    func uploadCount() -> Int { uploads }
+    func tombstoneCount() -> Int { tombstones }
+}
+
 private struct FixedImportService: CrewAccessPDFImportServiceProtocol {
     let draft: CrewAccessImportDraft
 
@@ -2499,6 +3632,55 @@ private struct NoopFriendCloudKitService: FriendScheduleCloudKitServicing {
     func deleteSharedScheduleData(gemsID: String) async throws {}
     func deleteFriendSharingData(gemsID: String) async throws {}
     func refreshConnections(myGEMSID: String, connections: [FriendConnection], friendResetAt: Date?) async throws -> FriendConnectionRefreshResult { FriendConnectionRefreshResult(connections: connections) }
+}
+
+private actor RecordingFriendCloudKitService: FriendScheduleCloudKitServicing {
+    private var sharedUploads = 0
+    private var webUploads = 0
+
+    func uploadSchedule(
+        gemsID: String,
+        cloudKitRecordName: String,
+        schedules: [PayPeriodSchedule]
+    ) async throws {
+        sharedUploads += 1
+    }
+
+    func uploadScheduleSnapshot(
+        gemsID: String,
+        ownerDisplayName: String,
+        crewAccessTrips: [CrewAccessTripJSON]
+    ) async throws {
+        webUploads += 1
+    }
+
+    func requestFriend(
+        myGEMSID: String,
+        friendGEMSID: String,
+        friendResetAt: Date?
+    ) async throws -> FriendScheduleCloudKitLink {
+        FriendScheduleCloudKitLink(
+            friendGEMSID: friendGEMSID,
+            isAccepted: false,
+            linkedAt: nil,
+            requestedAt: nil
+        )
+    }
+
+    func cancelFriendRequest(myGEMSID: String, friendGEMSID: String) async throws {}
+    func deleteSharedScheduleData(gemsID: String) async throws {}
+    func deleteFriendSharingData(gemsID: String) async throws {}
+    func refreshConnections(
+        myGEMSID: String,
+        connections: [FriendConnection],
+        friendResetAt: Date?
+    ) async throws -> FriendConnectionRefreshResult {
+        FriendConnectionRefreshResult(connections: connections)
+    }
+
+    func counts() -> (shared: Int, web: Int) {
+        (sharedUploads, webUploads)
+    }
 }
 
 private struct NoopGEMSVerificationService: GEMSVerificationCloudKitServicing {
