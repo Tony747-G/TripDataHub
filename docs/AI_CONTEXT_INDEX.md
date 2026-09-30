@@ -90,6 +90,8 @@ Either Codex or Claude may implement changes, but all agents must follow the doc
 
 Qwen should not implement features or redesign architecture unless explicitly instructed by Codex. Its default role is diff-only QA review.
 
+Codex Cloud may be used as an isolated parallel worker. It does not change merge authority or repository source-of-truth rules.
+
 ## Phase
 
 This is Phase 0. Only the files listed in this index exist. Do not create additional doc folders (`Architecture/`, `Rendering/`, `EdgeCases/`, `Testing/`, etc.) without an explicit instruction — empty placeholders confuse readers more than they help.
@@ -111,3 +113,8 @@ This is Phase 0. Only the files listed in this index exist. Do not create additi
 - Invariant definitions are authoritative over agent opinions.
 - ADRs override undocumented assumptions.
 - No agent may silently override documented invariants or ADR decisions.
+
+## If Touching FNN Dev Architecture / Agent Workflow
+
+- `docs/architecture/FNN_DEV_ARCHITECTURE_2026_10.md`
+- `docs/architecture/AGENT_WORKFLOW.md`
