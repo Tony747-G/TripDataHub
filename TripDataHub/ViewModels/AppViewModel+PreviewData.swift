@@ -1,5 +1,7 @@
 #if DEBUG
 import Foundation
+import CloudKit
+import UserNotifications
 
 enum HomeWidgetDebugAcceptanceScenario: String, CaseIterable {
     case preTrip = "pre-trip"
@@ -379,6 +381,12 @@ extension AppViewModel {
     func applyDebugLaunchOverridesIfNeeded() {
         let arguments = ProcessInfo.processInfo.arguments
 
+        if BrowserImportUITestFixture.isEnabled {
+            crewAccessSchedules = []
+            bidproSchedules = []
+            schedules = []
+        }
+
         if let markerIndex = arguments.firstIndex(of: "UITEST_HOME_WIDGET_SCENARIO"),
            arguments.indices.contains(markerIndex + 1),
            let scenario = HomeWidgetDebugAcceptanceScenario(rawValue: arguments[markerIndex + 1]) {
@@ -491,5 +499,119 @@ extension AppViewModel {
             )
         ]
     }
+}
+
+/// Account-free local content for the consecutive-import WKWebView regression.
+/// Only the explicit DEBUG launch argument supplies it; normal navigation stays URL-driven.
+enum BrowserImportUITestFixture {
+    static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("UITEST_LOCAL_BROWSER_IMPORT") }
+    static let sessionID = UUID().uuidString
+    static var importsDirectory: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("LocalBrowserImport-" + sessionID, isDirectory: true)
+    }
+
+    @MainActor
+    static func makeViewModel() -> AppViewModel {
+        let directory = importsDirectory.deletingLastPathComponent().appendingPathComponent("LocalUITest-" + sessionID, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let defaults = UserDefaults(suiteName: "TDH.LocalUITest." + sessionID)!
+        let database = LocalUITestCloudDatabase()
+        let inbox = TDHExportInboxCloudKitService(
+            isFeatureEnabled: { false }, now: { Date() }, minimumScanInterval: 60,
+            readZone: { .success(()) },
+            readChanges: { _, _, _ in .success(TDHExportInboxRecordZonePage(modificationResultsByID: [:], nextCursor: .test(0), moreComing: false)) },
+            readRecords: { _, _ in .success([:]) }
+        )
+        return AppViewModel(
+            syncService: LocalUITestSyncService(), authService: LocalUITestAuthService(),
+            cacheService: ScheduleCacheService(defaults: defaults, directory: directory),
+            notificationService: LocalUITestNotificationService(),
+            friendScheduleCloudKitService: FriendScheduleCloudKitService(databaseProvider: { database }),
+            gemsVerificationCloudKitService: GEMSVerificationCloudKitService(databaseProvider: { database }),
+            deviceScheduleCloudKitService: DeviceScheduleCloudKitService(databaseProvider: { database }),
+            manualEventCloudKitService: ManualEventCloudKitService(databaseProvider: { database }),
+            crewAccessImportCloudKitService: CrewAccessImportCloudKitService(databaseProvider: { database }),
+            tdhExportInboxCloudKitService: inbox,
+            tdhExportInboxCleanupStore: TDHExportInboxCleanupStore(fileURL: directory.appendingPathComponent("cleanup.json")),
+            tdhExportInboxDeleteClient: LocalUITestInboxDeleteClient(),
+            profileCloudKitService: ProfileCloudKitService(databaseProvider: { database }),
+            keychainService: LocalUITestKeychain(),
+            manualEventStore: ManualEventStore(defaults: defaults, directory: directory),
+            syncStateDefaults: defaults,
+            flightCountdownCoordinator: FlightCountdownCoordinator(snapshotClient: LocalUITestWidgetClient()),
+            crewAccessImportsDirectory: importsDirectory,
+            retentionReferenceDate: { Date(timeIntervalSince1970: 1_781_395_200) }
+        )
+    }
+
+    static var html: String? {
+        guard isEnabled else { return nil }
+        return #"""
+        <!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html{color-scheme:light dark}body{font:18px -apple-system;margin:0;padding:12px;box-sizing:border-box;border:2px solid #2784da;min-height:100vh}button{font:inherit;min-height:44px;padding:10px;max-width:100%}h1{font-size:22px}p{overflow-wrap:anywhere}</style>
+        <body><h1>Synthetic CrewAccess Roster</h1>
+        <button onclick="clicks++;document.getElementById('counter').textContent='Parent clicks: '+clicks">Parent interaction</button>
+        <p id="counter">Parent clicks: 0</p>
+        <button onclick="makePDF()">Import synthetic trip</button><p id="run">Imports requested: 0</p>
+        <p id="viewport"></p><script>
+        var clicks=0,runs=0;
+        var pdf="JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA3OTIgNjEyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvQ291cmllciA+PgplbmRvYmoKNSAwIG9iago8PCAvTGVuZ3RoIDIzOTIgPj4Kc3RyZWFtCkJUCi9GMSA4IFRmCjEwIFRMCjM2IDU3MCBUZAooVHJpcERhdGFIdWIgQXBwIFJldmlldyBTYW1wbGUpIFRqClQqCigpIFRqClQqCihUcmlwIEluZm9ybWF0aW9uKSBUagpUKgooRGF0ZTogICAgICAgICAxNEp1bjIwMjYpIFRqClQqCigpIFRqClQqCihUcmlwIElkOiBBMDAwMDEgMTRKdW4yMDI2KSBUagpUKgooRGF5ICAgICAgICAgICAgIEZsaWdodCAgICAgICAgICAgRGVwYXJ0dXJlLUFycml2YWwgICAgICAgICAgICAgICAgICAgICAgICAgICAgU3RhcnQgICAgICAgICAgICAgICBTdGFydFwoTFRcKSAgICAgICAgICAgIEVuZCAgICAgICAgICAgIEVuZFwoTFRcKSAgIEJsb2NrIEEvQyBDbnggUE5SIERIIFJlbWFyaykgVGoKVCoKKCAgICAgICAgICAgICAgICBEdXR5IHN0YXJ0ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDEyOjAwICAgICAgICAgICAgICAgMDQ6MDApIFRqClQqCigxIFN1ICAgICAgICAgICAgMDAxICAgICAgICAgICAgICBBTkMtQ1ZHICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAxMzowMCAgICAgICAgICAgICAgIDA1OjAwICAgICAgICAgICAgICAgIDE5OjAwICAgICAgICAgIDE1OjAwICAgICAwNjowMCAgIDc0NykgVGoKVCoKKCAgICAgICAgICAgICAgICBEdXR5IGVuZCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMTk6MzAgICAgICAgICAgMTU6MzApIFRqClQqCihEdXR5IHRvdGFscyAgICAgVGltZTogNzozMCAgICAgICBCbG9jazogNjowMCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBSZXN0OiAxNDozMCkgVGoKVCoKKEhvdGVsIGRldGFpbHMgICBTdGF0dXM6IEJPT0tFRCAgIEhvdGVsOiBIb2xpZGF5IElubiAgICAgICAgICAgICAgICAgICAgICAgICAgIEhvdGVsIFRyYW5zcG9ydDopIFRqClQqCiggICAgICAgICAgICAgICAgRHV0eSBzdGFydCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAwOTowMCAgICAgICAgICAgICAgIDA1OjAwKSBUagpUKgooMiBNbyAgICAgICAgICAgIDAwMiAgICAgICAgICAgICAgQ1ZHLUhORCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMTA6MDAgICAgICAgICAgICAgICAwNjowMCAgICAgICAgICAgICAgICAyMjowMCAgICAgICAgICAwNzowMCAgICAgMTI6MDAgICA3NDcpIFRqClQqCiggICAgICAgICAgICAgICAgRHV0eSBlbmQgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDIyOjMwICAgICAgICAgIDA3OjMwKSBUagpUKgooRHV0eSB0b3RhbHMgICAgIFRpbWU6IDEzOjMwICAgICAgQmxvY2s6IDEyOjAwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgUmVzdDogMjQ6MzApIFRqClQqCihIb3RlbCBkZXRhaWxzICAgU3RhdHVzOiBCT09LRUQgICBIb3RlbDogVG9reXUgSGFuZWRhICAgICAgICAgICAgICAgICAgICAgICAgICBIb3RlbCBUcmFuc3BvcnQ6KSBUagpUKgooICAgICAgICAgICAgICAgIER1dHkgc3RhcnQgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMjM6MDAgICAgICAgICAgICAgICAwODowMCkgVGoKVCoKKDMgV2UgICAgICAgICAgICBESCA1WDAwMyAgICAgICAgIEhORC1BTkMgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDAwOjMwICAgICAgICAgICAgICAgMDk6MzAgICAgICAgICAgICAgICAgMDk6MzAgICAgICAgICAgMDE6MzAgICAgIDA5OjAwICAgNzQ3KSBUagpUKgooICAgICAgICAgICAgICAgIER1dHkgZW5kICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAxMDowMCAgICAgICAgICAwMjowMCkgVGoKVCoKKER1dHkgdG90YWxzICAgICBUaW1lOiAxMTowMCAgICAgIEJsb2NrOiA5OjAwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIFJlc3Q6KSBUagpUKgooQ3JldyBvbiB0cmlwIC0gXCgwXCkpIFRqClQqCihQb3MgU2VuaW9yaXR5IENyZXcgSUQgICAgTmFtZSkgVGoKVCoKKE5vIGNyZXcgYXNzaWduZWQgZm9yIHRoaXMgc2FtcGxlLiBHRU1TIElEIGFuZCBOYW1lOiBOb25lKSBUagpUKgooQ3JlYXRlZCAxNEp1bjIwMjYgMDA6MDAgXChVVENcKSBieSBUcmlwRGF0YUh1YikgVGoKVCoKKCkgVGoKVCoKKFRoaXMgUERGIGlzIHN5bnRoZXRpYyBzYW1wbGUgZGF0YSBmb3IgQXBwIFN0b3JlIFJldmlldyBvbmx5LikgVGoKVCoKRVQKZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2NCAwMDAwMCBuIAowMDAwMDAwMTIxIDAwMDAwIG4gCjAwMDAwMDAyNDcgMDAwMDAgbiAKMDAwMDAwMDMxNSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjI3NTkKJSVFT0YK";
+        function showViewport(){document.getElementById('viewport').textContent='Viewport: '+window.innerWidth+' × '+window.innerHeight;}
+        window.addEventListener('resize',showViewport);showViewport();
+        function makePDF(){runs++;document.getElementById('run').textContent='Imports requested: '+runs;
+        const bytes=Uint8Array.from(atob(pdf),c=>c.charCodeAt(0));
+        const blob=new Blob([bytes,'\n% tdh-local-import-\#(sessionID)-'+runs],{type:'application/pdf'});
+        window.reportWindow=window.open(URL.createObjectURL(blob),'TDHReport');}
+        </script></body></html>
+        """#
+    }
+}
+
+/// These injected boundaries never construct a CKDatabase, contact a provider, or use normal cache files.
+private struct LocalUITestCloudDatabase: FriendScheduleCloudKitDatabase, DeviceScheduleCloudKitDatabase,
+    CrewAccessImportCloudKitDatabase, GEMSVerificationCloudKitDatabase, ProfileCloudKitDatabase, Sendable {
+    func record(for recordID: CKRecord.ID) async throws -> CKRecord { throw CKError(.unknownItem) }
+    func save(_ record: CKRecord) async throws -> CKRecord { record }
+    func deleteRecord(withID recordID: CKRecord.ID) async throws -> CKRecord.ID { recordID }
+    func records(matching query: CKQuery) async throws -> [CKRecord] { [] }
+}
+
+private struct LocalUITestKeychain: KeychainServiceProtocol {
+    func save(data: Data, account: String) throws {}
+    func load(account: String) throws -> Data? { nil }
+    func delete(account: String) throws {}
+}
+
+private struct LocalUITestSyncService: TripBoardSyncServiceProtocol {
+    func sync(cookies: [HTTPCookie]) async throws -> [PayPeriodSchedule] { throw SyncServiceError.notAuthenticated }
+}
+
+private struct LocalUITestAuthService: TripBoardAuthServiceProtocol {
+    func loadPersistedCookies() -> [HTTPCookie] { [] }
+    func persistCookies(_ cookies: [HTTPCookie]) throws {}
+    func clearPersistedCookies() throws {}
+    func isAuthenticated(url: URL?, cookies: [HTTPCookie]) -> Bool { false }
+    @MainActor func currentWebKitCookies() async -> [HTTPCookie] { [] }
+    @MainActor func clearWebKitCookies() async {}
+}
+
+private struct LocalUITestNotificationService: NextReportNotificationServiceProtocol {
+    func authorizationStatus() async -> UNAuthorizationStatus { .denied }
+    func requestAuthorization() async throws -> Bool { false }
+    func invalidateNextReportNotifications() async {}
+    func reschedule(schedules: [PayPeriodSchedule], notify48h: Bool, notify24h: Bool, notify12h: Bool) async -> NotificationRescheduleResult {
+        NotificationRescheduleResult(requested: 0, scheduled: 0, failed: 0)
+    }
+}
+
+private struct LocalUITestWidgetClient: FlightCountdownSnapshotClient {
+    func persist(_ snapshot: FlightCountdownSnapshot?) async {}
+    func persistHomeWidgetSchedule(_ snapshot: HomeWidgetScheduleSnapshot?) async {}
+    func reloadWidgets() async {}
+}
+
+private struct LocalUITestInboxDeleteClient: TDHExportInboxDeleting {
+    func currentAccountIdentityDigest() async -> String? { nil }
+    func delete(_ entry: TDHExportInboxCleanupEntry) async -> TDHExportInboxDeleteOutcome { .accountMismatch }
 }
 #endif

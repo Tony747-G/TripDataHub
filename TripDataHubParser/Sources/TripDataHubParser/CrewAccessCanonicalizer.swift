@@ -20,8 +20,8 @@ public enum CrewAccessCanonicalizer {
             let stableID = item.stableLegId.flatMap(UUID.init(uuidString:)) ?? UUID()
             let currentDeparture = item.atdUtc ?? item.stdUtc ?? item.startUtc
             let currentArrival = item.ataUtc ?? item.staUtc ?? item.endUtc
-            let scheduledDeparture = payload.schemaVersion >= 2 ? item.stdUtc : (item.stdUtc ?? item.startUtc)
-            let scheduledArrival = payload.schemaVersion >= 2 ? item.staUtc : (item.staUtc ?? item.endUtc)
+            let scheduledDeparture = item.stdUtc
+            let scheduledArrival = item.staUtc
             return TripLeg(
                 id: stableID,
                 payPeriod: label,
@@ -44,10 +44,10 @@ public enum CrewAccessCanonicalizer {
                 ataUTC: item.ataUtc,
                 originalSTDUTC: payload.schemaVersion >= 2
                     ? item.originalStdUtc
-                    : (item.originalStdUtc ?? item.stdUtc ?? item.startUtc),
+                    : (item.originalStdUtc ?? item.stdUtc),
                 originalSTAUTC: payload.schemaVersion >= 2
                     ? item.originalStaUtc
-                    : (item.originalStaUtc ?? item.staUtc ?? item.endUtc),
+                    : (item.originalStaUtc ?? item.staUtc),
                 scheduledDepartureObservedAtUTC: item.scheduledDepartureObservedAtUtc,
                 scheduledArrivalObservedAtUTC: item.scheduledArrivalObservedAtUtc,
                 actualDepartureObservedAtUTC: item.actualDepartureObservedAtUtc,

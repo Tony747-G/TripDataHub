@@ -104,6 +104,9 @@ struct RootTabView: View {
             }
         }
         .onAppear {
+#if DEBUG
+            if BrowserImportUITestFixture.isEnabled { showingBrowser = true }
+#endif
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: ProfileStorageKeys.lastSeenAt)
             migrateFontSizeDefaultIfNeeded()
             viewModel.consumePendingAppGroupImportIfAvailable()

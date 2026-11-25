@@ -132,3 +132,38 @@ final class LaunchBehaviorUITests: XCTestCase {
     }
 
 }
+
+final class BrowserImportInteractionUITests: XCTestCase {
+    func test_parentRespondsAfterNewImportAndTwoReplacementsWithoutReload() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_LOGGED_OUT_VERIFIED", "UITEST_LOCAL_BROWSER_IMPORT"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Browser"].waitForExistence(timeout: 15))
+        let parent = app.buttons["Parent interaction"]
+        XCTAssertTrue(parent.waitForExistence(timeout: 15))
+        for round in 1...3 {
+            app.buttons["Import synthetic trip"].tap()
+            XCTAssertTrue(app.navigationBars["Import Preview"].waitForExistence(timeout: 20))
+            if round == 1 {
+                XCTAssertTrue(app.buttons["Import"].waitForExistence(timeout: 5))
+                app.buttons["Import"].tap()
+            } else {
+                XCTAssertTrue(app.buttons["Replace Trip"].firstMatch.waitForExistence(timeout: 5))
+                app.buttons["Replace Trip"].firstMatch.tap()
+                XCTAssertTrue(app.alerts["Replace Existing Trip?"].waitForExistence(timeout: 5))
+                app.alerts["Replace Existing Trip?"].buttons["Replace Trip"].tap()
+            }
+            XCTAssertTrue(app.navigationBars["Import Preview"].waitForNonExistence(timeout: 20))
+            XCTAssertTrue(parent.waitForExistence(timeout: 5))
+            XCTAssertTrue(parent.isHittable)
+            parent.tap()
+            XCTAssertTrue(app.staticTexts["Parent clicks: \(round)"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Imports requested: \(round)"].exists, "parent DOM state must survive without reload")
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "Local WKWebView interaction after import \(round)"
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
+    }
+}

@@ -44,6 +44,10 @@ Names that have repeatedly caused bugs. When you write code that touches any of 
 - **Common mistakes:**
   - Assuming `crewAccessSchedules` and Files are 1:1 in real time — they converge after reconcile, but in between (e.g. just after CloudKit fetch) they can briefly diverge.
 
+## CrewAccess label versus container identity
+
+`PayPeriodSchedule.label` retains the human-readable monthly `CAyy-MM-TripID` label. The owning app projects its derived schedule `id` and each leg's `payPeriod` container to the Scheduled-only BP/Trip identity (`CA:<BP order>:<normalized Trip ID>`). The container is opaque; it does not rename a canonical import file or change the source JSON format. A Trip spanning a BP boundary still has one initial Scheduled identity. Legacy friend containers without owner domicile use conservative Scheduled provenance to preserve distinct Trips; they are not authority for deletion. See INV-023 and INV-024.
+
 ---
 
 ## `TDHDeviceScheduleSnapshot`

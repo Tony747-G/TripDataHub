@@ -55,15 +55,17 @@ enum ImportPreviewPresentationPolicy {
 }
 
 struct ImportReplacementConfirmation: Identifiable, Equatable {
+    let expectedImportID: UUID
     let expectedReplacementIDs: Set<String>
     let message: String
 
     var id: String {
-        expectedReplacementIDs.sorted().joined(separator: "|")
+        expectedImportID.uuidString + "|" + expectedReplacementIDs.sorted().joined(separator: "|")
     }
 
-    init?(candidates: [AppViewModel.TripImportReplacementCandidate]) {
+    init?(importID: UUID, candidates: [AppViewModel.TripImportReplacementCandidate]) {
         guard !candidates.isEmpty else { return nil }
+        expectedImportID = importID
         expectedReplacementIDs = Set(candidates.map(\.id))
         message = candidates.map { candidate in
             switch candidate.reason {
@@ -203,7 +205,6 @@ enum ImportPreviewActionPolicy {
 
 struct ImportPreviewView: View {
     @EnvironmentObject private var viewModel: AppViewModel
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("app_font_size_option") private var appFontSizeOptionRawValue = AppFontSizeOption.medium.rawValue
     @State private var replacementConfirmation: ImportReplacementConfirmation?
@@ -221,6 +222,10 @@ struct ImportPreviewView: View {
             }
         }
         .navigationTitle("Import Preview")
+        .interactiveDismissDisabled(viewModel.isPendingImportConfirmationInProgress)
+        .onChange(of: viewModel.pendingImport?.id) { _, _ in
+            replacementConfirmation = nil
+        }
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
 #endif
@@ -230,11 +235,10 @@ struct ImportPreviewView: View {
                 message: Text(confirmation.message),
                 primaryButton: .destructive(Text("Replace Trip")) {
                     Task {
-                        if await viewModel.confirmPendingImport(
+                        await viewModel.confirmPendingImport(
+                            expectedImportID: confirmation.expectedImportID,
                             expectedReplacementIDs: confirmation.expectedReplacementIDs
-                        ) {
-                            dismiss()
-                        }
+                        )
                     }
                 },
                 secondaryButton: .cancel()
@@ -376,25 +380,23 @@ struct ImportPreviewView: View {
                     primaryTitle: replacements.isEmpty ? "Import" : "Replace Trip",
                     primaryRole: replacements.isEmpty ? nil : .destructive,
                     cancelTitle: pending.source == .tdhExportInbox ? "Not Now" : "Cancel",
-                    isPrimaryDisabled: !pending.canConfirm,
+                    isPrimaryDisabled: !viewModel.canConfirmPendingImport,
+                    isCancelDisabled: viewModel.isPendingImportConfirmationInProgress,
                     onPrimary: {
                         if replacements.isEmpty {
                             Task {
-                                if await viewModel.confirmPendingImport(expectedReplacementIDs: []) {
-                                    dismiss()
-                                }
+                                await viewModel.confirmPendingImport(expectedImportID: pending.id, expectedReplacementIDs: [])
                             }
                         } else if ImportPreviewActionPolicy.canPresentReplacementConfirmation(
                             source: pending.source,
                             replacementCount: replacements.count
                         ) {
-                            replacementConfirmation = ImportReplacementConfirmation(candidates: replacements)
+                            replacementConfirmation = ImportReplacementConfirmation(importID: pending.id, candidates: replacements)
                         }
                     },
                     onCancel: {
                         Task {
-                            await viewModel.discardPendingImport()
-                            dismiss()
+                            await viewModel.discardPendingImport(expectedImportID: pending.id)
                         }
                     }
                 )
@@ -474,6 +476,7 @@ private struct ImportPreviewActionBar: View {
     let primaryRole: ButtonRole?
     let cancelTitle: String
     let isPrimaryDisabled: Bool
+    let isCancelDisabled: Bool
     let onPrimary: () -> Void
     let onCancel: () -> Void
 
@@ -510,6 +513,7 @@ private struct ImportPreviewActionBar: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, minHeight: Self.minimumTapTarget)
             .contentShape(Rectangle())
+            .disabled(isCancelDisabled)
 
         Button(primaryTitle, role: primaryRole, action: onPrimary)
             .buttonStyle(.borderedProminent)

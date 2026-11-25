@@ -842,6 +842,7 @@ final class FriendScheduleCloudKitService: FriendScheduleCloudKitServicing, @unc
             let schedules = try JSONDecoder().decode([PayPeriodSchedule].self, from: data)
             let authoritativeUpdatedAt = record.modificationDate ?? (record[Field.updatedAt] as? Date)
             let serverDatedSchedules = schedules.map { schedule in
+                let schedule = CrewAccessScheduleIdentity.projectLegacy(schedule)
                 guard let authoritativeUpdatedAt else { return schedule }
                 return PayPeriodSchedule(
                     id: schedule.id,

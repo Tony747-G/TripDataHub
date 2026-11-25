@@ -179,8 +179,8 @@ final class ImportPreviewPresentationPolicyTests: XCTestCase {
             encoding: .utf8
         )
 
-        XCTAssertTrue(source.contains("confirmPendingImport(expectedReplacementIDs: [])"))
-        XCTAssertTrue(source.contains("await viewModel.discardPendingImport()"))
+        XCTAssertTrue(source.contains("confirmPendingImport(expectedImportID: pending.id, expectedReplacementIDs: [])"))
+        XCTAssertTrue(source.contains("await viewModel.discardPendingImport(expectedImportID: pending.id)"))
         XCTAssertTrue(source.contains("primaryTitle: replacements.isEmpty ? \"Import\" : \"Replace Trip\""))
         XCTAssertTrue(source.contains("Button(cancelTitle, action: onCancel)"))
     }
@@ -530,7 +530,7 @@ final class ImportPreviewPresentationPolicyTests: XCTestCase {
         )
         XCTAssertTrue(source.contains("ImportPreviewActionBar("))
         XCTAssertTrue(source.contains("pending.source == .tdhExportInbox ? \"Not Now\" : \"Cancel\""))
-        XCTAssertTrue(source.contains("await viewModel.discardPendingImport()"))
+        XCTAssertTrue(source.contains("await viewModel.discardPendingImport(expectedImportID: pending.id)"))
         XCTAssertTrue(source.contains("confirmPendingImport"))
     }
 
@@ -4766,15 +4766,15 @@ final class ImportPreviewDensityTests: XCTestCase {
     func test_importAndReplacementLogicIsUnchanged() throws {
         let source = try previewSource()
 
-        XCTAssertTrue(source.contains("confirmPendingImport(expectedReplacementIDs: [])"))
+        XCTAssertTrue(source.contains("confirmPendingImport(expectedImportID: pending.id, expectedReplacementIDs: [])"))
         XCTAssertTrue(source.contains("expectedReplacementIDs: confirmation.expectedReplacementIDs"))
-        XCTAssertTrue(source.contains("await viewModel.discardPendingImport()"))
+        XCTAssertTrue(source.contains("await viewModel.discardPendingImport(expectedImportID: pending.id)"))
         XCTAssertTrue(source.contains(".alert(item: $replacementConfirmation)"))
         XCTAssertFalse(source.contains(".confirmationDialog"))
 
         // The confirmation alert keeps the fuller wording it is tested on; only the inline row
         // warning was shortened.
-        let confirmation = try XCTUnwrap(ImportReplacementConfirmation(candidates: [
+        let confirmation = try XCTUnwrap(ImportReplacementConfirmation(importID: UUID(), candidates: [
             AppViewModel.TripImportReplacementCandidate(
                 id: "schedule-12165",
                 tripId: "12165",

@@ -1,4 +1,5 @@
 import CloudKit
+import Combine
 import UserNotifications
 import XCTest
 @testable import TripDataHub
@@ -201,7 +202,7 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             from: Data(contentsOf: canonicalURL)
         )
         let canonicalSchedule = try XCTUnwrap(
-            AppViewModel.buildCrewAccessSchedule(from: canonical, modifiedAt: Date())
+            AppViewModel.buildCrewAccessSchedule(from: canonical, modifiedAt: Date(), domicile: "ANC")
         )
         try Self.assertA70393RCanonicalLegs(canonicalSchedule.legs)
 
@@ -233,8 +234,8 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         let vm = harness.device.viewModel
         let oldPayload = crossBidPeriodOldTrip()
         let newPayload = crossBidPeriodReplacementTrip()
-        let oldSchedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: oldPayload, modifiedAt: Date()))
-        let newSchedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: newPayload, modifiedAt: Date()))
+        let oldSchedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: oldPayload, modifiedAt: Date(), domicile: "ANC"))
+        let newSchedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: newPayload, modifiedAt: Date(), domicile: "ANC"))
         XCTAssertNotEqual(oldSchedule.id, newSchedule.id, "precondition: schedule IDs differ")
 
         await harness.confirm(payload: oldPayload)
@@ -337,16 +338,15 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         )
 
         let scheduledSchedule = try XCTUnwrap(
-            AppViewModel.buildCrewAccessSchedule(from: scheduledGeneration, modifiedAt: Date())
+            AppViewModel.buildCrewAccessSchedule(from: scheduledGeneration, modifiedAt: Date(), domicile: "ANC")
         )
         let flownSchedule = try XCTUnwrap(
-            AppViewModel.buildCrewAccessSchedule(from: flownGeneration, modifiedAt: Date())
+            AppViewModel.buildCrewAccessSchedule(from: flownGeneration, modifiedAt: Date(), domicile: "ANC")
         )
-        XCTAssertNotEqual(
+        XCTAssertEqual(
             scheduledSchedule.id,
             flownSchedule.id,
-            "precondition: differing information dates must give differing schedule IDs, otherwise "
-                + "the identical-schedule-ID branch answers before the Bid Period key is consulted"
+            "Canonical identity follows Scheduled departure, regardless of information-date labels or Actual delay"
         )
         XCTAssertNotEqual(
             bidPeriod(for: Self.date("2026-07-12T09:00:00Z"), domicile: "ANC")?.id,
@@ -372,7 +372,7 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
     func test_timeOverlapWithSharedPairing_survivesRelaunchReconcile() async throws {
         let harness = try makeHarness(name: "original")
         let newPayload = crossBidPeriodReplacementTrip()
-        let newSchedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: newPayload, modifiedAt: Date()))
+        let newSchedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: newPayload, modifiedAt: Date(), domicile: "ANC"))
         await harness.confirm(payload: crossBidPeriodOldTrip())
         await harness.confirm(payload: newPayload)
 
@@ -480,8 +480,9 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             pairings: ["44321"],
             reason: .timeOverlap
         )
+        let importID = UUID()
         let confirmation = try XCTUnwrap(ImportReplacementConfirmation(
-            candidates: [sameTrip, overlap]
+            importID: importID, candidates: [sameTrip, overlap]
         ))
 
         XCTAssertEqual(
@@ -492,7 +493,10 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         XCTAssertTrue(confirmation.message.contains("Trip 44321 overlaps this import."))
         XCTAssertTrue(confirmation.message.contains("will replace the current version"))
         XCTAssertTrue(confirmation.message.contains("removed from Timeline and synced devices"))
-        XCTAssertNil(ImportReplacementConfirmation(candidates: []))
+        XCTAssertEqual(confirmation.expectedImportID, importID)
+        XCTAssertNil(ImportReplacementConfirmation(importID: importID, candidates: []))
+        let otherSession = try XCTUnwrap(ImportReplacementConfirmation(importID: UUID(), candidates: [sameTrip, overlap]))
+        XCTAssertNotEqual(confirmation.id, otherSession.id)
 
         let sourceURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -524,6 +528,9 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         let alertSource = source[alertStart..<alertEnd]
         XCTAssertEqual(alertSource.components(separatedBy: "confirmPendingImport").count - 1, 1)
         XCTAssertTrue(alertSource.contains("expectedReplacementIDs: confirmation.expectedReplacementIDs"))
+        XCTAssertTrue(alertSource.contains("expectedImportID: confirmation.expectedImportID"))
+        XCTAssertFalse(alertSource.contains("dismiss()"))
+        XCTAssertFalse(previewButtonSource.contains("dismiss()"))
     }
 
     func test_confirmFailureDiagnosticsAreVisibleAndBranchSpecific() throws {
@@ -590,9 +597,8 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         let vm = harness.device.viewModel
         await harness.confirm(payload: originalTrip())
 
-        // Replacement reconcile performs one reschedule before pendingImport is cleared.
-        // Suspend the following reschedule, which is the explicit post-nil call in confirm.
-        await notifications.suspendReschedule(afterPassingCalls: 1)
+        // The very first post-commit suspension must already own no actionable Preview.
+        await notifications.suspendReschedule(afterPassingCalls: 0)
         vm.pendingImport = Self.pendingImport(for: revisedTrip())
         let expectedIDs = Set(vm.pendingImportReplacementCandidates.map(\.id))
         let confirmation = Task {
@@ -620,6 +626,161 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         await notifications.resumeSuspendedReschedule()
         let confirmed = await confirmation.value
         XCTAssertTrue(confirmed)
+    }
+
+    func test_newImportFinalizesBeforeFirstNotificationAndPreservesSubsequentPreview() async throws {
+        try await assertPostCommitPreviewOwnership(isReplacement: false)
+    }
+
+    func test_replacementFinalizesBeforeFirstNotificationAndPreservesSubsequentPreview() async throws {
+        try await assertPostCommitPreviewOwnership(isReplacement: true)
+    }
+
+    private func assertPostCommitPreviewOwnership(isReplacement: Bool) async throws {
+        let notifications = SuspendedRescheduleNotificationService()
+        let firstPDF = Data("synthetic first confirmation".utf8)
+        let nextPDF = Data("synthetic subsequent confirmation".utf8)
+        let service = ReimportRoutedImportService(payloadsByData: [
+            firstPDF: isReplacement ? revisedTrip() : originalTrip(),
+            nextPDF: Self.trip(
+                tripID: Self.raceDecoyTripID, tripInformationDate: Self.raceDecoyTripDate,
+                generatedAt: Self.revisedGeneratedAt,
+                items: [
+                    Self.item(sequence: 1, from: "ANC", to: "ORD", flight: "990", startUtc: "2026-07-22T06:00:00Z", endUtc: "2026-07-22T12:00:00Z"),
+                    Self.item(sequence: 2, from: "ORD", to: "ANC", flight: "991", startUtc: "2026-07-23T06:00:00Z", endUtc: "2026-07-23T12:00:00Z")
+                ]
+            )
+        ])
+        let harness = try makeHarness(crewAccessImportService: service, notificationService: notifications)
+        let vm = harness.device.viewModel
+        if isReplacement { await harness.confirm(payload: originalTrip()) }
+        await notifications.suspendReschedule(afterPassingCalls: 0)
+        defer { Task { await notifications.resumeSuspendedReschedule() } }
+        let firstAccepted = await vm.importCrewAccessPDFData(firstPDF, sourceFileName: "first.pdf")
+        XCTAssertTrue(firstAccepted)
+        let first = try XCTUnwrap(vm.pendingImport)
+        let targets = Set(vm.pendingImportReplacementCandidates.map(\.id))
+        let transactionsBefore = vm.crewAccessImportTransactionStartCount
+        let confirmation = Task {
+            await vm.confirmPendingImport(expectedImportID: first.id, expectedReplacementIDs: targets)
+        }
+        await notifications.waitUntilRescheduleIsSuspended()
+
+        XCTAssertNil(vm.pendingImport)
+        XCTAssertTrue(vm.pendingImportReplacementCandidates.isEmpty)
+        XCTAssertTrue(vm.isCrewAccessImportTransactionActive)
+        XCTAssertEqual(vm.confirmingImportID, first.id)
+        XCTAssertFalse(vm.canConfirmPendingImport)
+        XCTAssertEqual(vm.lastImportDidReplaceExistingTrip, isReplacement)
+        let displayLabel = try XCTUnwrap(first.parsedSchedule?.label)
+        XCTAssertEqual(vm.lastImportSummaryMessage, isReplacement
+            ? "Updated existing CrewAccess trip \(displayLabel)."
+            : "Imported new CrewAccess trip \(displayLabel).")
+        XCTAssertEqual(vm.crewAccessImportTransactionStartCount, transactionsBefore + 1)
+        XCTAssertEqual(harness.device.jsonFileNames().count, 1)
+
+        let nextAccepted = await vm.importCrewAccessPDFData(nextPDF, sourceFileName: "next.pdf")
+        XCTAssertTrue(nextAccepted)
+        let next = try XCTUnwrap(vm.pendingImport)
+        let nextStatus = vm.crewAccessImportMessage
+        XCTAssertFalse(vm.canConfirmPendingImport, "the previous transaction still owns publication")
+        let duplicate = await vm.confirmPendingImport(expectedImportID: first.id, expectedReplacementIDs: targets)
+        let prematureNext = await vm.confirmPendingImport(expectedImportID: next.id)
+        await vm.discardPendingImport(expectedImportID: first.id)
+        XCTAssertFalse(duplicate)
+        XCTAssertFalse(prematureNext)
+        XCTAssertEqual(vm.pendingImport?.id, next.id)
+        XCTAssertEqual(vm.crewAccessImportTransactionStartCount, transactionsBefore + 1)
+
+        await notifications.resumeSuspendedReschedule()
+        let confirmed = await confirmation.value
+        XCTAssertTrue(confirmed)
+        await harness.settle()
+        XCTAssertNil(vm.confirmingImportID)
+        XCTAssertEqual(vm.pendingImport?.id, next.id)
+        XCTAssertEqual(vm.crewAccessImportMessage, nextStatus)
+        let firstDelivery = await vm.importCrewAccessPDFDataWithResult(firstPDF, sourceFileName: "first-again.pdf")
+        let nextDelivery = await vm.importCrewAccessPDFDataWithResult(nextPDF, sourceFileName: "next-again.pdf")
+        XCTAssertEqual(firstDelivery, .suppressed(.consumed))
+        XCTAssertEqual(nextDelivery, .suppressed(.active))
+        XCTAssertEqual(vm.pendingImport?.id, next.id)
+        XCTAssertTrue(vm.canConfirmPendingImport)
+        let staleConfirmation = await vm.confirmPendingImport(expectedImportID: first.id)
+        await vm.discardPendingImport(expectedImportID: first.id)
+        XCTAssertFalse(staleConfirmation)
+        XCTAssertEqual(vm.pendingImport?.id, next.id)
+
+        let nextConfirmed = await vm.confirmPendingImport(expectedImportID: next.id, expectedReplacementIDs: [])
+        XCTAssertTrue(nextConfirmed)
+        await harness.settle()
+        XCTAssertNil(vm.pendingImport)
+        XCTAssertEqual(harness.device.jsonFileNames().count, 2)
+    }
+
+    func test_fullConfirmOfLocallyDeletedTripCancelsIntentOnlyAfterVerifiedCommit() async throws {
+        let harness = try makeHarness()
+        let vm = harness.device.viewModel
+        await harness.confirm(payload: originalTrip())
+        await vm.deleteCrewAccessTrips(ids: Set(vm.crewAccessSchedules.map(\.id)))
+        XCTAssertTrue(vm.crewAccessSchedules.isEmpty)
+        XCTAssertTrue(harness.device.jsonFileNames().isEmpty)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: harness.device.defaultsSuiteName))
+        XCTAssertFalse((defaults.dictionary(forKey: "deleted_crewaccess_trip_intents_v2") ?? [:]).isEmpty)
+        vm.pendingImport = Self.pendingImport(for: revisedTrip())
+        let confirmed = await vm.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertTrue(confirmed)
+        await harness.settle()
+        XCTAssertEqual(legs(in: vm, pairing: tripID).map(\.flight), ["61", "GND", "62"])
+        XCTAssertTrue((defaults.dictionary(forKey: "deleted_crewaccess_trip_intents_v2") ?? [:]).isEmpty)
+        await vm.reconcileCrewAccessSchedulesWithImportFiles()
+        XCTAssertEqual(legs(in: vm, pairing: tripID).count, 3)
+        await vm.syncCrewAccessDeviceData(reason: "after explicit full-confirm reimport")
+        XCTAssertEqual(legs(in: vm, pairing: tripID).count, 3)
+    }
+
+    func test_historyResolvedReplacementTargetsRequireUpdatedReviewBeforeAnyWrite() async throws {
+        let harness = try makeHarness()
+        let vm = harness.device.viewModel
+        await harness.confirm(payload: originalTrip())
+        let existingFiles = harness.device.jsonFileNames()
+        let before = try Dictionary(uniqueKeysWithValues: existingFiles.map { name in
+            (name, try Data(contentsOf: harness.device.importsDirectory.appendingPathComponent(name)))
+        })
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(originalTrip())) as? [String: Any])
+        var items = try XCTUnwrap(document["items"] as? [[String: Any]])
+        for index in items.indices {
+            items[index].removeValue(forKey: "stdUtc")
+            items[index].removeValue(forKey: "staUtc")
+            items[index].removeValue(forKey: "originalStdUtc")
+            items[index].removeValue(forKey: "originalStaUtc")
+            items[index]["startUtc"] = "2026-07-25T06:00:00Z"
+            items[index]["endUtc"] = "2026-07-25T18:30:00Z"
+        }
+        document["items"] = items
+        document["generatedAt"] = Self.revisedGeneratedAt
+        let incoming = try JSONDecoder().decode(CrewAccessTripJSON.self, from: JSONSerialization.data(withJSONObject: document))
+        let preview = Self.pendingImport(for: incoming)
+        vm.pendingImport = preview
+        XCTAssertTrue(vm.pendingImportReplacementCandidates.isEmpty)
+        let transactionsBefore = vm.crewAccessImportTransactionStartCount
+
+        let confirmed = await vm.confirmPendingImport(expectedImportID: preview.id, expectedReplacementIDs: [])
+        XCTAssertFalse(confirmed, "history must not silently authorize a newly discovered target")
+        XCTAssertEqual(vm.pendingImport?.id, preview.id)
+        XCTAssertEqual(vm.crewAccessImportTransactionStartCount, transactionsBefore)
+        XCTAssertEqual(vm.pendingImport?.jsonPayload?.items.first?.stdUtc, originalTrip().items.first?.stdUtc)
+        let updatedTargets = Set(vm.pendingImportReplacementCandidates.map(\.id))
+        XCTAssertEqual(updatedTargets.count, 1)
+        XCTAssertTrue(vm.crewAccessImportMessage?.contains("Review the updated import details") == true)
+        XCTAssertEqual(harness.device.jsonFileNames(), existingFiles)
+        for (name, bytes) in before {
+            XCTAssertEqual(try Data(contentsOf: harness.device.importsDirectory.appendingPathComponent(name)), bytes)
+        }
+        let stalePlan = await vm.confirmPendingImport(expectedImportID: preview.id, expectedReplacementIDs: [])
+        XCTAssertFalse(stalePlan)
+        let reviewed = await vm.confirmPendingImport(expectedImportID: preview.id, expectedReplacementIDs: updatedTargets)
+        XCTAssertTrue(reviewed)
+        await harness.settle()
     }
 
     func test_replacementInvalidationSeamIsNotCalledWhenLocalCommitRollsBack() async throws {
@@ -1454,6 +1615,177 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         return formatter.date(from: iso)!
     }
 
+
+    private static func identityTrip(day: String, prefix: String) -> CrewAccessTripJSON {
+        trip(tripID: "A70001", tripInformationDate: "2026-07-\(day)", generatedAt: "2026-07-\(day)T20:00:00Z", items: [
+            item(sequence: 1, from: "ANC", to: "SDF", flight: "\(prefix)1", startUtc: "2026-07-\(day)T12:00:00Z", endUtc: "2026-07-\(day)T14:00:00Z"),
+            item(sequence: 2, from: "SDF", to: "ANC", flight: "\(prefix)2", startUtc: "2026-07-\(day)T16:00:00Z", endUtc: "2026-07-\(day)T18:00:00Z")
+        ])
+    }
+
+    func test_distinctBPTripsWithSameMonthlyLabelSurviveEveryDerivedSurfaceAndDeviceSync() async throws {
+        pinRetentionSelection("ALL")
+        let old = Self.identityTrip(day: "05", prefix: "OLD")
+        let new = Self.identityTrip(day: "20", prefix: "NEW")
+        let harness = try makeHarness(name: "canonical-identity")
+        let vm = harness.device.viewModel
+        await harness.confirm(payload: old)
+        let oldURL = harness.device.importsDirectory.appendingPathComponent("2026-07-05_A70001.json")
+        let oldBytes = try Data(contentsOf: oldURL)
+        vm.pendingImport = Self.pendingImport(for: new)
+        XCTAssertTrue(vm.pendingImportReplacementCandidates.isEmpty, "A monthly label is not Trip identity")
+        let confirmed = await vm.confirmPendingImport(expectedReplacementIDs: [])
+        XCTAssertTrue(confirmed)
+        await harness.settle()
+        XCTAssertEqual(try Data(contentsOf: oldURL), oldBytes, "Unrelated canonical source is untouched")
+        XCTAssertEqual(Set(vm.crewAccessSchedules.map(\.id)), ["CA:2604:A70001", "CA:2605:A70001"])
+        XCTAssertEqual(Set(vm.crewAccessSchedules.map(\.label)), ["CA26-07-A70001"])
+        XCTAssertEqual(Set(vm.crewAccessSchedules.flatMap(\.legs).map(\.flight)), ["OLD1", "OLD2", "NEW1", "NEW2"])
+        XCTAssertEqual(normalizeCalendarTrips(from: vm.crewAccessSchedules).count, 2)
+        XCTAssertEqual(TimelineTripStartSupport.startLegIDs(in: vm.crewAccessSchedules.flatMap(\.legs)).count, 2)
+        XCTAssertEqual(TimelineNextReportCountdownBuilder.build(schedules: vm.crewAccessSchedules, domicileAirportCode: "ANC").count, 2)
+        XCTAssertEqual(HomeWidgetScheduleBuilder.build(schedules: vm.crewAccessSchedules, domicileAirportCode: "ANC", nowUTC: Self.date("2026-07-04T00:00:00Z"))?.trips.count, 2)
+        await vm.reconcileCrewAccessSchedulesWithImportFiles()
+        XCTAssertEqual(Set(vm.crewAccessSchedules.map(\.id)), ["CA:2604:A70001", "CA:2605:A70001"])
+        let relaunched = try makeHarness(name: "identity-relaunch", cloud: harness.cloud, importsDirectory: harness.device.importsDirectory)
+        await relaunched.device.viewModel.reconcileCrewAccessSchedulesWithImportFiles()
+        XCTAssertEqual(Set(relaunched.device.viewModel.crewAccessSchedules.map(\.id)), ["CA:2604:A70001", "CA:2605:A70001"])
+        let otherDevice = try makeHarness(name: "identity-other-device", cloud: harness.cloud)
+        await otherDevice.device.viewModel.syncCrewAccessDeviceData(reason: "synthetic canonical identity")
+        XCTAssertEqual(Set(otherDevice.device.viewModel.crewAccessSchedules.map(\.id)), ["CA:2604:A70001", "CA:2605:A70001"])
+        XCTAssertEqual(otherDevice.device.jsonFileNames(), ["2026-07-05_A70001.json", "2026-07-20_A70001.json"])
+        let records = await harness.cloud.allRecords()
+        XCTAssertEqual(records.count, 2)
+        XCTAssertTrue(records.allSatisfy { $0.deletedAt == nil })
+    }
+
+    func test_revisionAndTripDeletionPreserveOtherBPWithSamePairing() async throws {
+        pinRetentionSelection("ALL")
+        let harness = try makeHarness(name: "identity-exact-delete")
+        let vm = harness.device.viewModel
+        await harness.confirm(payload: Self.identityTrip(day: "05", prefix: "OLD"))
+        await harness.confirm(payload: Self.identityTrip(day: "20", prefix: "NEW"))
+        let otherURL = harness.device.importsDirectory.appendingPathComponent("2026-07-20_A70001.json")
+        let otherBytes = try Data(contentsOf: otherURL)
+        vm.pendingImport = Self.pendingImport(for: Self.identityTrip(day: "05", prefix: "REV"))
+        XCTAssertEqual(vm.pendingImportReplacementCandidates.map(\.id), ["CA:2604:A70001"])
+        let confirmed = await vm.confirmPendingImport(expectedReplacementIDs: ["CA:2604:A70001"])
+        XCTAssertTrue(confirmed)
+        await harness.settle()
+        XCTAssertEqual(try Data(contentsOf: otherURL), otherBytes)
+        XCTAssertEqual(Set(vm.crewAccessSchedules.flatMap(\.legs).map(\.flight)), ["REV1", "REV2", "NEW1", "NEW2"])
+        await vm.deleteCrewAccessTrips(ids: ["CA:2604:A70001"])
+        XCTAssertEqual(harness.device.jsonFileNames(), ["2026-07-20_A70001.json"])
+        XCTAssertEqual(try Data(contentsOf: otherURL), otherBytes)
+        XCTAssertEqual(vm.crewAccessSchedules.map(\.id), ["CA:2605:A70001"])
+        let records = await harness.cloud.allRecords()
+        XCTAssertTrue(records.first { $0.fileName == "2026-07-05_A70001.json" }?.deletedAt != nil)
+        XCTAssertNil(records.first { $0.fileName == "2026-07-20_A70001.json" }?.deletedAt)
+    }
+
+    func test_fileSelectionAndAmbiguousLegacyDeleteDoNotSelectOtherBP() async throws {
+        pinRetentionSelection("ALL")
+        let harness = try makeHarness(name: "identity-file-delete")
+        let vm = harness.device.viewModel
+        await harness.confirm(payload: Self.identityTrip(day: "05", prefix: "OLD"))
+        await harness.confirm(payload: Self.identityTrip(day: "20", prefix: "NEW"))
+        let files = await vm.listCrewAccessImportFiles()
+        XCTAssertEqual(files.map(\.matchedScheduleId), ["CA:2604:A70001", "CA:2605:A70001"])
+        vm.crewAccessSchedules = vm.crewAccessSchedules.map {
+            CrewAccessScheduleIdentity.replacingContainerID($0, with: "CA26-07-A70001")
+        }
+        await vm.deleteCrewAccessTrips(ids: ["CA26-07-A70001"])
+        XCTAssertEqual(harness.device.jsonFileNames().count, 2, "Ambiguous legacy label cannot authorize deletion")
+        await vm.deleteCrewAccessImportFiles(urls: [try XCTUnwrap(files.first).url])
+        XCTAssertEqual(harness.device.jsonFileNames(), ["2026-07-20_A70001.json"])
+        XCTAssertEqual(Set(vm.crewAccessSchedules.flatMap(\.legs).map(\.flight)), ["NEW1", "NEW2"])
+    }
+
+    func test_friendMergePreservesCanonicalAndLegacyBPTripsWithoutGuessingDomicile() throws {
+        let old = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "05", prefix: "OLD"), modifiedAt: Self.date("2026-07-05T20:00:00Z"), domicile: "ANC"))
+        let new = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "20", prefix: "NEW"), modifiedAt: Self.date("2026-07-20T20:00:00Z"), domicile: "ANC"))
+        let legacyOld = CrewAccessScheduleIdentity.replacingContainerID(old, with: "CA26-07-A70001")
+        let legacyNew = CrewAccessScheduleIdentity.replacingContainerID(new, with: "CA26-07-A70001")
+        let legacyMerged = AppViewModel.newerFriendSchedules([legacyOld], [legacyNew])
+        XCTAssertEqual(legacyMerged.count, 2)
+        XCTAssertEqual(normalizeCalendarTrips(from: legacyMerged).count, 2)
+        XCTAssertTrue(legacyMerged.allSatisfy { $0.id.hasPrefix("CA:legacy:") })
+        XCTAssertEqual(AppViewModel.newerFriendSchedules([old], [new]).count, 2)
+        let mixed = AppViewModel.newerFriendSchedules([legacyOld, legacyNew], [old, new])
+        XCTAssertEqual(Set(mixed.map(\.id)), ["CA:2604:A70001", "CA:2605:A70001"])
+        XCTAssertEqual(Set(mixed.flatMap(\.legs).map(\.flight)), ["OLD1", "OLD2", "NEW1", "NEW2"])
+    }
+
+    func test_tripSpanningBPBoundaryHasOneScheduledCanonicalContainer() throws {
+        let payload = Self.trip(tripID: "SPAN01", tripInformationDate: "2026-07-11", generatedAt: "2026-07-13T00:00:00Z", items: [
+            Self.item(sequence: 1, from: "ANC", to: "SDF", flight: "SP1", startUtc: "2026-07-11T12:00:00Z", endUtc: "2026-07-11T14:00:00Z"),
+            Self.item(sequence: 2, from: "SDF", to: "ANC", flight: "SP2", startUtc: "2026-07-12T16:00:00Z", endUtc: "2026-07-12T18:00:00Z")
+        ])
+        let schedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "ANC"))
+        XCTAssertEqual(schedule.id, "CA:2604:SPAN01")
+        XCTAssertEqual(Set(schedule.legs.map(\.payPeriod)), [schedule.id])
+        XCTAssertEqual(CrewAccessScheduleIdentity.tripKeys(for: schedule, domicile: "ANC"), ["2604:SPAN01"])
+        XCTAssertEqual(normalizeCalendarTrips(from: [schedule]).count, 1)
+    }
+
+    func test_operationalOnlyLegacySourceNeverCreatesScheduledIdentity() throws {
+        let original = Self.identityTrip(day: "20", prefix: "ACT")
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        var items = try XCTUnwrap(root["items"] as? [[String: Any]])
+        for index in items.indices {
+            for key in ["stdUtc", "staUtc", "originalStdUtc", "originalStaUtc"] { items[index].removeValue(forKey: key) }
+            items[index]["atdUtc"] = items[index]["startUtc"]
+            items[index]["ataUtc"] = items[index]["endUtc"]
+        }
+        root["items"] = items
+        let payload = try JSONDecoder().decode(CrewAccessTripJSON.self, from: JSONSerialization.data(withJSONObject: root))
+        XCTAssertThrowsError(try AppViewModel.strictScheduledCrewAccessTripKey(payload: payload, domicile: "ANC"))
+        let schedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "ANC"))
+        XCTAssertTrue(schedule.legs.allSatisfy { $0.stdUTC == nil && $0.originalSTDUTC == nil && $0.staUTC == nil && $0.originalSTAUTC == nil })
+        XCTAssertTrue(CrewAccessScheduleIdentity.tripKeys(for: schedule, domicile: "ANC").isEmpty)
+        XCTAssertTrue(schedule.id.hasPrefix("CA:legacy:"))
+        XCTAssertEqual(schedule.legs.first?.depUTC, payload.items.first?.atdUtc, "Operational rendering remains available")
+    }
+
+
+    func test_projectionUsesOwnerDomicileAndLegacyFriendNeverUsesViewerDomicile() throws {
+        let payload = Self.trip(tripID: "ZONE01", tripInformationDate: "2026-07-12", generatedAt: "2026-07-13T00:00:00Z", items: [
+            Self.item(sequence: 1, from: "ANC", to: "SDF", flight: "Z1", startUtc: "2026-07-12T09:00:00Z", endUtc: "2026-07-12T10:00:00Z"),
+            Self.item(sequence: 2, from: "SDF", to: "ANC", flight: "Z2", startUtc: "2026-07-12T12:00:00Z", endUtc: "2026-07-12T14:00:00Z")
+        ])
+        let anc = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "ANC"))
+        let sdf = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "SDF"))
+        XCTAssertEqual(anc.id, "CA:2604:ZONE01")
+        XCTAssertEqual(sdf.id, "CA:2605:ZONE01")
+        XCTAssertEqual(CrewAccessScheduleIdentity.projectLegacy(sdf).id, sdf.id, "Friend's owner-projected identity is retained")
+        let legacy = CrewAccessScheduleIdentity.replacingContainerID(sdf, with: "CA26-07-ZONE01")
+        XCTAssertTrue(CrewAccessScheduleIdentity.projectLegacy(legacy).id.hasPrefix("CA:legacy:"))
+    }
+
+    func test_cacheInitializationProjectsLegacyContainersWithoutMigratingCanonicalFiles() throws {
+        let harness = try makeHarness(name: "identity-cache-ingress")
+        let identity = try XCTUnwrap(harness.device.viewModel.verifiedIdentity)
+        let old = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "05", prefix: "OLD"), modifiedAt: Date(), domicile: "ANC"))
+        let new = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "20", prefix: "NEW"), modifiedAt: Date(), domicile: "ANC"))
+        let legacy = [old, new].map { CrewAccessScheduleIdentity.replacingContainerID($0, with: "CA26-07-A70001") }
+        let cache = ReimportTestCacheService()
+        try cache.save(ScheduleCacheSnapshotV2(crewAccessSchedules: legacy, bidproSchedules: [], lastSyncAt: Date(), migratedAt: nil))
+        let vm = AppViewModel(
+            cacheService: cache, notificationService: ReimportNotificationNoop(),
+            friendScheduleCloudKitService: ReimportTestFriendService(),
+            deviceScheduleCloudKitService: RecordingDeviceScheduleService(),
+            crewAccessImportCloudKitService: ImportRaceService(cloud: harness.cloud),
+            keychainService: IdentityProjectionKeychain(identity: try JSONEncoder().encode(identity)),
+            crewAccessImportsDirectory: harness.device.importsDirectory
+        )
+        XCTAssertEqual(Set(vm.crewAccessSchedules.map(\.id)), ["CA:2604:A70001", "CA:2605:A70001"])
+        XCTAssertEqual(normalizeCalendarTrips(from: vm.crewAccessSchedules).count, 2)
+        XCTAssertTrue(harness.device.jsonFileNames().isEmpty, "Projection never manufactures or renames canonical source files")
+        let before = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy[0])) as? [String: Any])
+        let after = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(vm.crewAccessSchedules[0])) as? [String: Any])
+        XCTAssertEqual(Set(before.keys), Set(after.keys), "Existing derived Codable shape is unchanged")
+    }
+
     // MARK: - Fixtures
 
     private static let originalGeneratedAt = "2026-07-18T12:00:00Z"
@@ -1823,7 +2155,7 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             sourceFileName: "synthetic-\(payload.tripId).pdf",
             tripId: payload.tripId,
             tripDate: payload.tripInformationDate,
-            parsedSchedule: AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date()),
+            parsedSchedule: AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "ANC"),
             jsonPayload: payload,
             warnings: [],
             errors: [],
@@ -1921,15 +2253,14 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             await settle()
         }
 
-        /// Lets the detached upload task and any deferred sync task run to completion. Bounded and
-        /// polling-free waits are impossible here because the work is fire-and-forget; the loop is
-        /// a yield loop, not a sleep, and the surrounding assertions catch a genuine hang.
+        /// Wait for the transaction's actual publication boundary, including its owned upload.
         func settle() async {
-            for _ in 0..<200 {
-                await Task.yield()
-                if !device.viewModel.isCrewAccessImportTransactionActive { break }
-            }
-            for _ in 0..<200 { await Task.yield() }
+            let idle = XCTestExpectation(description: "import transaction finished")
+            let subscription = device.viewModel.$crewAccessImportTransactionDepth
+                .filter { $0 == 0 }.prefix(1).sink { _ in idle.fulfill() }
+            defer { subscription.cancel() }
+            let result = await XCTWaiter.fulfillment(of: [idle], timeout: 10)
+            XCTAssertEqual(result, .completed, "import publication must finish")
         }
     }
 
@@ -2285,7 +2616,7 @@ private final class ReimportRoutedImportService: CrewAccessPDFImportServiceProto
             sourceFileName: sourceFileName,
             tripId: payload.tripId,
             tripDate: payload.tripInformationDate,
-            parsedSchedule: AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date()),
+            parsedSchedule: AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "ANC"),
             jsonPayload: payload,
             warnings: [],
             errors: [],
@@ -2506,5 +2837,19 @@ private struct ReimportTestFriendService: FriendScheduleCloudKitServicing {
     func deleteFriendSharingData(gemsID: String) async throws {}
     func refreshConnections(myGEMSID: String, connections: [FriendConnection], friendResetAt: Date?) async throws -> FriendConnectionRefreshResult {
         FriendConnectionRefreshResult(connections: connections)
+    }
+}
+
+private final class IdentityProjectionKeychain: KeychainServiceProtocol {
+    private var identity: Data?
+    init(identity: Data) { self.identity = identity }
+    func save(data: Data, account: String) throws {
+        if account == "verified_identity_profile_v1" { identity = data }
+    }
+    func load(account: String) throws -> Data? {
+        account == "verified_identity_profile_v1" ? identity : nil
+    }
+    func delete(account: String) throws {
+        if account == "verified_identity_profile_v1" { identity = nil }
     }
 }

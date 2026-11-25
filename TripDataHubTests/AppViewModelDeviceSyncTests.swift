@@ -1,4 +1,5 @@
 import CloudKit
+import Combine
 import CryptoKit
 import UIKit
 import UserNotifications
@@ -219,7 +220,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         await vm.fetchLegacyDeviceScheduleFallbackIfNeeded(reason: "test")
 
         XCTAssertEqual(vm.crewAccessSchedules.count, 1)
-        XCTAssertEqual(vm.crewAccessSchedules[0].id, "CA26-99")
+        XCTAssertEqual(vm.crewAccessSchedules[0].label, "CA26-99")
     }
 
     /// The legacy snapshot has no per-trip merge, so it must never overwrite a Timeline that
@@ -329,7 +330,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
 
         await vm.fetchLegacyDeviceScheduleFallbackIfNeeded(reason: "test")
 
-        XCTAssertEqual(vm.crewAccessSchedules.map(\.id), ["CA26-remote-old"])
+        XCTAssertEqual(vm.crewAccessSchedules.map(\.label), ["CA26-remote-old"])
     }
 
     func test_fetchLegacyFallback_noVerifiedIdentity_skips() async throws {
@@ -650,7 +651,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         await vm.fetchLegacyDeviceScheduleFallbackIfNeeded(reason: "test")
 
         // Remote schedule applied to the empty Timeline
-        XCTAssertEqual(vm.crewAccessSchedules[0].id, "CA26-99")
+        XCTAssertEqual(vm.crewAccessSchedules[0].label, "CA26-99")
         // LogTen export must not crash after replacement
         _ = vm.exportCrewAccessFlightsLogTenCSV()
     }
@@ -725,7 +726,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         await vm.syncCrewAccessDeviceData(reason: "snapshot fetch success")
 
         XCTAssertEqual(
-            vm.crewAccessSchedules.map(\.id),
+            vm.crewAccessSchedules.map(\.label),
             ["CA26-remote"],
             "precondition: the fallback actually applied the snapshot"
         )
@@ -1324,6 +1325,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             XCTAssertFalse(duplicate)
             XCTAssertEqual(context.viewModel.pendingImport?.id, previewID)
 
+            await waitForImportTransactionIdle(context.viewModel)
             let confirmed = await context.viewModel.confirmPendingImport(expectedReplacementIDs: [])
             XCTAssertTrue(confirmed)
             XCTAssertNil(context.viewModel.pendingImport)
@@ -1705,6 +1707,154 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertEqual(deleteCalls, 1)
         XCTAssertEqual(uploadCalls, 0)
         XCTAssertEqual(tombstoneCalls, 0)
+    }
+
+    func test_InboxConfirmationOwnsPreviewBeforeSuspendedAccountLookup() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxConfirmOwnership-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entered = expectation(description: "confirmation account lookup entered")
+        let digest = String(repeating: "a", count: 64)
+        let client = SuspendedInboxAccountLookup(digest: digest, onLookup: { entered.fulfill() })
+        defer { Task { await client.releaseLookup(returning: digest) } }
+        let harness = makeInboxCommitHarness(directory: directory, cleanupStore: InboxCleanupMemoryStore(), deleteClient: client)
+        let vm = harness.viewModel
+        let outcome = await vm.refreshTDHExportInbox(trigger: .debugManual)
+        XCTAssertEqual(outcome, .previewReady)
+        let importID = try XCTUnwrap(vm.pendingImport?.id)
+        await client.holdNextLookup()
+        let confirmation = Task { await vm.confirmPendingImport(expectedImportID: importID, expectedReplacementIDs: []) }
+        await fulfillment(of: [entered], timeout: 2)
+        XCTAssertEqual(vm.confirmingImportID, importID)
+        XCTAssertTrue(vm.isPendingImportConfirmationInProgress)
+        XCTAssertFalse(vm.canConfirmPendingImport)
+        let duplicate = await vm.confirmPendingImport(expectedImportID: importID, expectedReplacementIDs: [])
+        await vm.discardPendingImport(expectedImportID: importID)
+        XCTAssertFalse(duplicate)
+        XCTAssertEqual(vm.pendingImport?.id, importID)
+        XCTAssertEqual(vm.crewAccessImportTransactionStartCount, 0)
+        await client.releaseLookup(returning: digest)
+        let confirmed = await confirmation.value
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(vm.pendingImport)
+        XCTAssertEqual(vm.crewAccessImportTransactionStartCount, 1)
+    }
+
+    func test_staleInboxAccountLookupCannotOverwriteNewPreviewForNilOrMismatchedAccount() async throws {
+        for returnedDigest in [nil, String(repeating: "b", count: 64)] as [String?] {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("InboxStaleLookup-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let entered = expectation(description: "stale account lookup entered")
+            let client = SuspendedInboxAccountLookup(
+                digest: String(repeating: "a", count: 64), onLookup: { entered.fulfill() }
+            )
+            defer { Task { await client.releaseLookup(returning: returnedDigest) } }
+            let store = InboxCleanupMemoryStore()
+            let harness = makeInboxCommitHarness(directory: directory, cleanupStore: store, deleteClient: client)
+            let vm = harness.viewModel
+            let outcome = await vm.refreshTDHExportInbox(trigger: .debugManual)
+            XCTAssertEqual(outcome, .previewReady)
+            let first = try XCTUnwrap(vm.pendingImport)
+            await client.holdNextLookup()
+            let confirmation = Task { await vm.confirmPendingImport(expectedImportID: first.id, expectedReplacementIDs: []) }
+            await fulfillment(of: [entered], timeout: 2)
+            let next = PendingImport(
+                id: UUID(), source: first.source, sourceFileName: first.sourceFileName,
+                tripId: first.tripId, tripDate: first.tripDate, parsedSchedule: first.parsedSchedule,
+                jsonPayload: first.jsonPayload, warnings: first.warnings, errors: first.errors,
+                createdAt: first.createdAt, rawExtractStats: first.rawExtractStats
+            )
+            vm.pendingImport = next
+            vm.crewAccessImportMessage = "New preview status"
+            await client.releaseLookup(returning: returnedDigest)
+            let confirmed = await confirmation.value
+            XCTAssertFalse(confirmed)
+            XCTAssertEqual(vm.pendingImport?.id, next.id)
+            XCTAssertEqual(vm.crewAccessImportMessage, "New preview status")
+            XCTAssertNil(vm.confirmingImportID)
+            XCTAssertEqual(vm.crewAccessImportTransactionStartCount, 0)
+            let entries = await store.entries()
+            XCTAssertTrue(entries.isEmpty)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }.isEmpty)
+        }
+    }
+
+    func test_widgetObserverDefersPublicationUntilInboxJournalCommitsOrRollsBack() async throws {
+        for shouldFail in [false, true] {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("InboxWidgetBoundary-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let entered = expectation(description: "journal insertion entered")
+            let published = expectation(description: "committed or rolled-back widget refresh")
+            let store = SuspendedInboxJournal(shouldFail: shouldFail, onInsert: { entered.fulfill() })
+            defer { Task { await store.release() } }
+            let snapshots = InboxWidgetSnapshotSpy(onReload: { published.fulfill() })
+            let harness = makeInboxCommitHarness(
+                directory: directory, cleanupStore: store,
+                deleteClient: InboxDeleteSpy(digest: String(repeating: "a", count: 64), outcomes: [.deleted]),
+                flightCountdownCoordinator: FlightCountdownCoordinator(snapshotClient: snapshots)
+            )
+            let vm = harness.viewModel
+            let outcome = await vm.refreshTDHExportInbox(trigger: .debugManual)
+            XCTAssertEqual(outcome, .previewReady)
+            let confirmation = Task { await vm.confirmPendingImport(expectedReplacementIDs: []) }
+            await fulfillment(of: [entered], timeout: 2)
+            XCTAssertFalse(vm.crewAccessSchedules.isEmpty, "transaction-local candidate is visible to mounted observers")
+            await vm.refreshFlightCountdownPresentation(mode: .reconcile)
+            await vm.refreshFlightCountdownPresentation(mode: .reconcile)
+            let before = await snapshots.publicationCounts()
+            XCTAssertEqual(before.persisted, 0)
+            XCTAssertEqual(before.reloaded, 0)
+
+            await store.release()
+            let confirmed = await confirmation.value
+            XCTAssertEqual(confirmed, !shouldFail)
+            await fulfillment(of: [published], timeout: 2)
+            let after = await snapshots.publicationCounts()
+            XCTAssertEqual(after.persisted, 1)
+            XCTAssertEqual(after.reloaded, 1)
+            XCTAssertEqual(vm.crewAccessSchedules.isEmpty, shouldFail)
+            let publishedSnapshot = await snapshots.lastSnapshot()
+            XCTAssertEqual(publishedSnapshot?.trips, vm.homeWidgetScheduleSnapshot()?.trips)
+        }
+    }
+
+    func test_failedExplicitInboxReimportPreservesDurableDeletionIntent() async throws {
+        for failJournal in [false, true] {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("InboxReimportRollback-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let suiteName = "InboxReimportRollback.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            let payload = try XCTUnwrap(makeImportDraft(legCount: 2).jsonPayload)
+            let key = try AppViewModel.strictScheduledCrewAccessTripKey(payload: payload, domicile: "ANC")
+            let deletionTime = Date(timeIntervalSince1970: 100).timeIntervalSince1970
+            defaults.set([key: deletionTime], forKey: "deleted_crewaccess_trip_intents_v2")
+            let store: any TDHExportInboxCleanupStoring = failJournal ? FailingInboxCleanupStore() : InboxCleanupMemoryStore()
+            let verificationFault: (@MainActor @Sendable (URL) throws -> Void)?
+            if failJournal { verificationFault = nil }
+            else { verificationFault = { url in try FileManager.default.removeItem(at: url) } }
+            let harness = makeInboxCommitHarness(
+                directory: directory, cleanupStore: store,
+                deleteClient: InboxDeleteSpy(digest: String(repeating: "a", count: 64), outcomes: [.deleted]),
+                syncStateDefaults: defaults,
+                importCommitVerificationFaultInjector: verificationFault
+            )
+            let outcome = await harness.viewModel.refreshTDHExportInbox(trigger: .debugManual)
+            XCTAssertEqual(outcome, .previewReady)
+            let confirmed = await harness.viewModel.confirmPendingImport(expectedReplacementIDs: [])
+            XCTAssertFalse(confirmed)
+            XCTAssertEqual(defaults.dictionary(forKey: "deleted_crewaccess_trip_intents_v2") as? [String: Double], [key: deletionTime])
+            XCTAssertTrue((defaults.stringArray(forKey: "crewaccess_reimported_trip_keys_v1") ?? []).isEmpty)
+            XCTAssertTrue(harness.viewModel.crewAccessSchedules.isEmpty)
+            XCTAssertFalse(harness.viewModel.isCrewAccessImportTransactionActive)
+            let entries = try await store.entries()
+            XCTAssertTrue(entries.isEmpty)
+        }
     }
 
     func test_InboxPostVerificationCrashRollsBackBeforeJournalWrite() async throws {
@@ -2339,6 +2489,14 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private func waitForImportTransactionIdle(_ viewModel: AppViewModel) async {
+        let idle = expectation(description: "prior import publication finished")
+        let subscription = viewModel.$crewAccessImportTransactionDepth
+            .filter { $0 == 0 }.prefix(1).sink { _ in idle.fulfill() }
+        defer { subscription.cancel() }
+        await fulfillment(of: [idle], timeout: 10)
+    }
+
     private func waitUntil(
         timeout: TimeInterval = 1,
         _ condition: @MainActor () -> Bool
@@ -2407,7 +2565,8 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         notificationService: NextReportNotificationServiceProtocol = NoopNotificationService(),
         importCommitVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
         inboxPostVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
-        diagnostics: SyncDiagnosticsLog? = nil
+        diagnostics: SyncDiagnosticsLog? = nil,
+        flightCountdownCoordinator: FlightCountdownCoordinator = FlightCountdownCoordinator()
     ) -> AppViewModel {
         let disabledInboxService = TDHExportInboxCloudKitService(
             isFeatureEnabled: { false },
@@ -2447,6 +2606,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             importFingerprintLedger: importFingerprintLedger,
             importCommitVerificationFaultInjector: importCommitVerificationFaultInjector,
             inboxPostVerificationFaultInjector: inboxPostVerificationFaultInjector,
+            flightCountdownCoordinator: flightCountdownCoordinator,
             crewAccessImportsDirectory: crewAccessImportsDirectory,
             diagnostics: diagnostics
         )
@@ -2464,7 +2624,8 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         importCommitVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
         inboxPostVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
         diagnostics: SyncDiagnosticsLog? = nil,
-        crewAccessImportCloudKitService: CrewAccessImportCloudKitServicing? = nil
+        crewAccessImportCloudKitService: CrewAccessImportCloudKitServicing? = nil,
+        flightCountdownCoordinator: FlightCountdownCoordinator = FlightCountdownCoordinator()
     ) -> InboxCommitHarness {
         let pdf = Data("%PDF-1.7\nsynthetic inbox durability\n%%EOF".utf8)
         let recordID = CKRecord.ID(
@@ -2508,7 +2669,8 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             notificationService: notificationService,
             importCommitVerificationFaultInjector: importCommitVerificationFaultInjector,
             inboxPostVerificationFaultInjector: inboxPostVerificationFaultInjector,
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            flightCountdownCoordinator: flightCountdownCoordinator
         )
         setVerifiedIdentity(on: viewModel)
         return InboxCommitHarness(viewModel: viewModel, pdf: pdf)
@@ -2824,8 +2986,8 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
                 layoverStation: nil,
                 layoverHotelName: nil,
                 layoverDuration: nil,
-                stdUTC: nil,
-                staUTC: nil,
+                stdUTC: depUTC,
+                staUTC: arrUTC,
                 atdUTC: nil,
                 ataUTC: nil
             )
@@ -3914,4 +4076,79 @@ private actor StatefulCrewAccessImportCloudKitService: CrewAccessImportCloudKitS
     func tombstoneImportFile(gemsID: String, fileName: String) async throws {
         tombstonedFileNames.append(fileName)
     }
+}
+
+private actor SuspendedInboxAccountLookup: TDHExportInboxDeleting {
+    private let digest: String
+    private let onLookup: @Sendable () -> Void
+    private var isHeld = false
+    private var wasReleased = false
+    private var releasedDigest: String?
+    private var continuation: CheckedContinuation<String?, Never>?
+
+    init(digest: String, onLookup: @escaping @Sendable () -> Void) {
+        self.digest = digest
+        self.onLookup = onLookup
+    }
+
+    func holdNextLookup() { isHeld = true }
+
+    func currentAccountIdentityDigest() async -> String? {
+        guard isHeld else { return digest }
+        isHeld = false
+        onLookup()
+        if wasReleased { return releasedDigest }
+        return await withCheckedContinuation { continuation = $0 }
+    }
+
+    func releaseLookup(returning value: String?) {
+        wasReleased = true
+        releasedDigest = value
+        continuation?.resume(returning: value)
+        continuation = nil
+    }
+
+    func delete(_ entry: TDHExportInboxCleanupEntry) async -> TDHExportInboxDeleteOutcome { .deleted }
+}
+
+private actor SuspendedInboxJournal: TDHExportInboxCleanupStoring {
+    private let shouldFail: Bool
+    private let onInsert: @Sendable () -> Void
+    private var values: [TDHExportInboxCleanupEntry] = []
+    private var released = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(shouldFail: Bool, onInsert: @escaping @Sendable () -> Void) {
+        self.shouldFail = shouldFail
+        self.onInsert = onInsert
+    }
+
+    func entries() -> [TDHExportInboxCleanupEntry] { values }
+    func insert(_ entry: TDHExportInboxCleanupEntry) async throws {
+        await withCheckedContinuation { continuation in
+            if released { continuation.resume() } else { self.continuation = continuation }
+            onInsert()
+        }
+        if shouldFail { throw InboxCommitInjectedError.journalWrite }
+        values.append(entry)
+    }
+    func remove(_ entry: TDHExportInboxCleanupEntry) { values.removeAll { $0 == entry } }
+    func release() {
+        released = true
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+private actor InboxWidgetSnapshotSpy: FlightCountdownSnapshotClient {
+    private let onReload: @Sendable () -> Void
+    private var snapshots: [HomeWidgetScheduleSnapshot?] = []
+    private var reloads = 0
+
+    init(onReload: @escaping @Sendable () -> Void) { self.onReload = onReload }
+    func persist(_ snapshot: FlightCountdownSnapshot?) async {}
+    func persistHomeWidgetSchedule(_ snapshot: HomeWidgetScheduleSnapshot?) async { snapshots.append(snapshot) }
+    func reloadWidgets() async { reloads += 1; onReload() }
+    func publicationCounts() -> (persisted: Int, reloaded: Int) { (snapshots.count, reloads) }
+    func lastSnapshot() -> HomeWidgetScheduleSnapshot? { snapshots.last ?? nil }
 }

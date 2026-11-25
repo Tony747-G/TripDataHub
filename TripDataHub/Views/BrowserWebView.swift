@@ -1127,6 +1127,7 @@ private final class BrowserPopupWebView: WKWebView {
 struct BrowserWebView: UIViewRepresentable {
     let url: URL
     var viewModel: BrowserViewModel
+    var initialHTML: String? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(viewModel: viewModel)
@@ -1146,7 +1147,11 @@ struct BrowserWebView: UIViewRepresentable {
             context.coordinator.viewModel.webView = webView
         }
 
-        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
+        if let initialHTML {
+            webView.loadHTMLString(initialHTML, baseURL: url)
+        } else {
+            webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
+        }
         return webView
     }
 

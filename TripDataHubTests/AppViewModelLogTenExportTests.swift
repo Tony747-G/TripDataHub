@@ -123,6 +123,7 @@ final class AppViewModelLogTenExportTests: XCTestCase {
             schedule(id: "CA26-06-A70652", legs: [
                 leg(
                     flight: "5X214",
+                    pairing: "A70652",
                     dep: "ANC",
                     arr: "NRT",
                     stdUTC: "2026-06-06T12:00:00Z",
@@ -146,7 +147,8 @@ final class AppViewModelLogTenExportTests: XCTestCase {
         await viewModel.deleteCrewAccessTrips(ids: ["CA26-05-A70651"])
 
         XCTAssertEqual(notificationService.rescheduleCalls.count, 1)
-        XCTAssertEqual(notificationService.rescheduleCalls.last?.scheduleIDs, ["CA26-06-A70652"])
+        XCTAssertEqual(notificationService.rescheduleCalls.last?.scheduleIDs, ["CA:2604:A70652"])
+        XCTAssertEqual(viewModel.crewAccessSchedules.flatMap(\.legs).map(\.flight), ["5X214"])
     }
 
     private func makeViewModel(
@@ -192,6 +194,7 @@ final class AppViewModelLogTenExportTests: XCTestCase {
 
     private func leg(
         flight: String,
+        pairing: String = "A70651",
         dep: String,
         arr: String,
         stdUTC: String,
@@ -201,7 +204,7 @@ final class AppViewModelLogTenExportTests: XCTestCase {
     ) -> TripLeg {
         TripLeg(
             payPeriod: "CA26-05",
-            pairing: "A70651",
+            pairing: pairing,
             leg: 1,
             flight: flight,
             depAirport: dep,

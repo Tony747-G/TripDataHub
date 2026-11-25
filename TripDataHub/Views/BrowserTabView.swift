@@ -25,7 +25,20 @@ struct BrowserTabView: View {
         self.presentsImportPreview = presentsImportPreview
     }
 
-    private let portalURL = URL(string: "https://fltops-portal.ups.com/")!
+    private var portalURL: URL {
+#if DEBUG
+        if BrowserImportUITestFixture.isEnabled { return URL(string: "https://synthetic.invalid/")! }
+#endif
+        return URL(string: "https://fltops-portal.ups.com/")!
+    }
+
+    private var initialHTML: String? {
+#if DEBUG
+        BrowserImportUITestFixture.html
+#else
+        nil
+#endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -34,7 +47,7 @@ struct BrowserTabView: View {
                 urlBar
 
                 // WebView 本体
-                BrowserWebView(url: portalURL, viewModel: browserViewModel)
+                BrowserWebView(url: portalURL, viewModel: browserViewModel, initialHTML: initialHTML)
                     .id(browserResetID)
 
                 // ステータスバー

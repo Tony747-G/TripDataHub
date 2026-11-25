@@ -316,8 +316,41 @@ Timeline visibility MUST NOT cancel, hide, or alter report notifications or the 
 
 **Fail-closed requirements:** Confirmation, verification, and reconciliation require verified domicile. Verification requires a buildable persisted schedule, a non-empty expected key set containing the incoming key, exactly one canonical JSON artifact owner, and exactly one rebuilt schedule owner.
 
-**Transaction boundary:** Before verification and committed cleanup-journal insertion succeed, only rollback-safe canonical writes, stashes, and in-memory rebuilds are allowed. Retention deletion, LogTen/defaults/cache persistence, notifications, invalidation, public-sync task creation, deletion-outbox writes, confirmed fingerprints, and ledger consumption are post-commit effects.
+**Transaction boundary:** Before verification and committed cleanup-journal insertion succeed, only rollback-safe canonical writes, stashes, and in-memory rebuilds are allowed. Retention deletion, LogTen/defaults/cache persistence, Widget snapshot publication/reload, notifications, invalidation, public-sync task creation, deletion-outbox writes, confirmed fingerprints, and ledger consumption are post-commit effects. Mounted-view observers must defer Widget publication of a transaction-local revision until commit or rollback. An explicitly confirmed incoming key may bypass deletion filtering only in the rollback-safe rebuild; its durable deletion intent is cancelled only after verification and journaling succeed.
 
 **Deletion compatibility:** New deletion, tombstone, retention, and generation-fingerprint keys require verified domicile and strict Scheduled identity. `tripInformationDate` keys are read only to match already-persisted legacy outbox entries; they never authorize a new deletion or replacement.
 
 **Enforced by:** `CrewAccessCanonicalizer.mergeCrewAccessLegHistory`, `AppViewModel.strictScheduledCrewAccessTripKey`, `confirmPendingImport`, `verifyCrewAccessImportCommit`, and `reconcileCrewAccessSchedulesWithImportFiles`.
+
+---
+
+## INV-024: CrewAccess Containers Follow Canonical Trip Identity
+
+**Rule:** The monthly `CAyy-MM-TripID` label is display text, not identity. For a verified owner, derived schedule IDs and their legs' `payPeriod` container keys use `CA:<BP order>:<normalized Trip ID>`, calculated from explicit Scheduled observations and the owner's domicile. All legs of one imported Trip share its initial Scheduled BP identity, including a Trip that spans a BP boundary. Actual timestamps and monthly-label equality never establish canonical identity.
+
+**Compatibility:** Canonical source JSON, filenames, schema versions, and CloudKit record names are unchanged. Existing derived caches and device snapshots are projected when read. Old friend snapshots lack owner domicile; distinct Scheduled anchors remain separate, without assuming the viewer's domicile. An exact Scheduled anchor may join a legacy observation to one unambiguous owner-projected canonical ID. Unresolved legacy container IDs are display discriminators and never authorize destructive operations.
+
+**Deletion:** Implicit Trip deletion selects source files only by strict Scheduled BP/Trip keys. A pairing, filename fragment, or monthly schedule label cannot expand that selection. An ambiguous legacy selection fails closed; explicit file-manager deletion still addresses the user's exact selected URLs.
+
+**Enforced by:** `CrewAccessScheduleIdentity`, source/cache/device/friend ingress, import candidate matching, and exact-key deletion. `CrewAccessInProgressTripReimportTests` covers distinct BP imports, revisions, rebuild, fresh-model recovery, simulated device synchronization, Calendar/report/Widget grouping, friend merges, and deletion isolation.
+
+---
+
+## INV-025: Import Confirmation Belongs to One Preview Session
+
+**Rule:** Confirmation claims the pending import UUID before its first suspension. UI Import,
+Replace, and Cancel callbacks carry that UUID; a callback from an older preview cannot confirm,
+discard, dismiss, or overwrite the status of a newer preview. Confirmation and cancellation of
+an owned preview are disabled while confirmation is in progress. A subsequent preview may be
+reviewed, but cannot confirm while the previous import transaction still owns publication.
+
+**Commit boundary:** After canonical persistence verification and required cleanup-journal
+insertion, successful confirmation consumes the captured fingerprint and clears its own pending
+preview before awaiting retention, notifications, derived-state invalidation, or upload. Those
+post-commit operations retain transaction ownership and deferred-sync ordering. Presenters close
+from pending state, without an unscoped post-await dismissal. Replacement targets are checked
+again after history resolution and before any write; newly discovered targets require review.
+
+**Enforced by:** `confirmPendingImport`, `discardPendingImport`, `ImportPreviewView`, and
+controlled notification/account/journal suspension tests in `CrewAccessInProgressTripReimportTests`
+and `AppViewModelDeviceSyncTests`.

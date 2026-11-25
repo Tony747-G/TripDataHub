@@ -329,7 +329,14 @@ struct LogTenExportOutput: Identifiable, Sendable {
 
 @MainActor
 final class AppViewModel: ObservableObject {
-    static let shared = AppViewModel()
+    static let shared: AppViewModel = {
+#if DEBUG
+        if BrowserImportUITestFixture.isEnabled {
+            return BrowserImportUITestFixture.makeViewModel()
+        }
+#endif
+        return AppViewModel()
+    }()
     static let crewAccessRetentionSelectionKey = "crewaccess_trip_data_retained_v1"
     static let defaultCrewAccessRetentionSelection = "ALL"
     static let crewAccessRetentionDefaultMigrationKey = "crewaccess_trip_data_retained_default_all_migrated_v1"
@@ -530,7 +537,20 @@ final class AppViewModel: ObservableObject {
     /// generation. While it is open, foreground/startup CrewAccess sync must not fetch records,
     /// apply tombstones or reconcile, because every one of those steps can delete the JSON the
     /// transaction just wrote and leave the Timeline empty.
-    private var crewAccessImportTransactionDepth = 0
+    @Published private(set) var crewAccessImportTransactionDepth = 0
+    @Published private(set) var confirmingImportID: UUID?
+    private var deferredImportCountdownRefreshMode: FlightCountdownRefreshMode?
+
+    var isPendingImportConfirmationInProgress: Bool {
+        guard let id = pendingImport?.id else { return false }
+        return confirmingImportID == id
+    }
+
+    var canConfirmPendingImport: Bool {
+        pendingImport?.canConfirm == true
+            && confirmingImportID == nil
+            && !isCrewAccessImportTransactionActive
+    }
     private(set) var crewAccessImportTransactionStartCount = 0
 #if DEBUG
     private let crewAccessFileMutationDiagnostics = CrewAccessFileMutationDiagnostics()
@@ -793,6 +813,11 @@ final class AppViewModel: ObservableObject {
         )
         let loadedVerifiedIdentity = loadVerifiedIdentity()
         self.verifiedIdentity = loadedVerifiedIdentity
+        self.crewAccessSchedules = cachedCrewAccessSchedules.map { schedule in
+            loadedVerifiedIdentity.map { CrewAccessScheduleIdentity.project(schedule, domicile: $0.domicile) }
+                ?? CrewAccessScheduleIdentity.projectLegacy(schedule)
+        }
+        self.schedules = mergeAndSortSchedules(crew: crewAccessSchedules, bidpro: bidproSchedules)
         if useCloudKitIdentity, let loadedVerifiedIdentity {
             // Keep the locally verified account usable while CloudKit account status
             // is still resolving or is restricted by device management.
@@ -1881,7 +1906,9 @@ final class AppViewModel: ObservableObject {
             let preservedReferenceTimes = crewAccessLegImportReferenceTimes
 
             let deletedCrewAccessTripKeys = Set(deletedCrewAccessTripIntents.keys)
-            let remoteSchedules = snapshot.schedules.filter { schedule in
+            let remoteSchedules = snapshot.schedules.map {
+                CrewAccessScheduleIdentity.project($0, domicile: verifiedIdentity.domicile)
+            }.filter { schedule in
                 Self.crewAccessTripKeys(for: schedule, domicile: verifiedIdentity.domicile)
                     .isDisjoint(with: deletedCrewAccessTripKeys)
             }
@@ -2105,6 +2132,13 @@ final class AppViewModel: ObservableObject {
             depth: crewAccessImportTransactionDepth
         )
 #endif
+        if crewAccessImportTransactionDepth == 0,
+           let mode = deferredImportCountdownRefreshMode {
+            deferredImportCountdownRefreshMode = nil
+            Task { [weak self] in
+                await self?.refreshFlightCountdownPresentation(mode: mode)
+            }
+        }
         guard crewAccessImportTransactionDepth == 0,
               !deferredCrewAccessSyncReasons.isEmpty else { return }
         let reason = deferredCrewAccessSyncReasons.joined(separator: "+")
@@ -3606,7 +3640,10 @@ final class AppViewModel: ObservableObject {
             sourceFileName: draft.sourceFileName,
             tripId: draft.tripId,
             tripDate: draft.tripDate,
-            parsedSchedule: draft.parsedSchedule,
+            parsedSchedule: draft.parsedSchedule.map { schedule in
+                verifiedIdentity.map { CrewAccessScheduleIdentity.project(schedule, domicile: $0.domicile) }
+                    ?? CrewAccessScheduleIdentity.projectLegacy(schedule)
+            },
             jsonPayload: draft.jsonPayload,
             warnings: draft.warnings,
             errors: draft.errors,
@@ -3757,13 +3794,27 @@ final class AppViewModel: ObservableObject {
     }
 
     @discardableResult
-    func confirmPendingImport(expectedReplacementIDs: Set<String>? = nil) async -> Bool {
+    func confirmPendingImport(
+        expectedImportID: UUID? = nil,
+        expectedReplacementIDs: Set<String>? = nil
+    ) async -> Bool {
+        // Acquire ownership before the account lookup or any other suspension. A callback from
+        // an older preview must not claim the current one, even when its replacement IDs match.
+        guard confirmingImportID == nil, !isCrewAccessImportTransactionActive else { return false }
         guard let pendingImport else {
             crewAccessImportMessage = "No pending CrewAccess import to confirm."
             return false
         }
+        guard expectedImportID == nil || expectedImportID == pendingImport.id else { return false }
+        let confirmationID = pendingImport.id
+        let confirmationFingerprint = pendingImportFingerprint
+        let confirmationInboxContext = tdhExportInboxPendingContext
+        confirmingImportID = confirmationID
+        defer {
+            if confirmingImportID == confirmationID { confirmingImportID = nil }
+        }
         guard pendingImport.canConfirm,
-              let schedule = pendingImport.parsedSchedule,
+              let parsedSchedule = pendingImport.parsedSchedule,
               let parsedJSON = pendingImport.jsonPayload else {
             crewAccessImportMessage = "Cannot confirm import while errors exist."
             logger.error(
@@ -3777,14 +3828,20 @@ final class AppViewModel: ObservableObject {
             crewAccessImportMessage = "Verify your domicile before confirming this import."
             return false
         }
+        let schedule = CrewAccessScheduleIdentity.project(parsedSchedule, domicile: domicile)
 
         let isInboxImport = pendingImport.source == .tdhExportInbox
         let inboxCleanupEntry: TDHExportInboxCleanupEntry?
         if isInboxImport {
-            guard let context = tdhExportInboxPendingContext,
-                  context.pendingImportID == pendingImport.id,
-                  let currentDigest = await tdhExportInboxDeleteClient.currentAccountIdentityDigest(),
-                  currentDigest == context.accountIdentityDigest else {
+            guard let context = confirmationInboxContext,
+                  context.pendingImportID == pendingImport.id else {
+                crewAccessImportMessage = "TDH Export Inbox account or preview changed. Refresh and review again."
+                return false
+            }
+            let currentDigest = await tdhExportInboxDeleteClient.currentAccountIdentityDigest()
+            guard self.pendingImport?.id == confirmationID,
+                  verifiedIdentity?.domicile == domicile else { return false }
+            guard currentDigest == context.accountIdentityDigest else {
                 crewAccessImportMessage = "TDH Export Inbox account or preview changed. Refresh and review again."
                 return false
             }
@@ -3796,6 +3853,8 @@ final class AppViewModel: ObservableObject {
         } else {
             inboxCleanupEntry = nil
         }
+        guard self.pendingImport?.id == confirmationID,
+              verifiedIdentity?.domicile == domicile else { return false }
 
         let preWriteReplacementCandidates = pendingImportReplacementCandidates
         let currentReplacementIDs = Set(preWriteReplacementCandidates.map(\.id))
@@ -3828,6 +3887,34 @@ final class AppViewModel: ObservableObject {
             return false
         }
 
+        let finalReplacementCandidates = importReplacementCandidates(
+            incomingScheduleID: schedule.id,
+            incomingJSON: json
+        )
+        let finalReplacementIDs = Set(finalReplacementCandidates.map(\.id))
+        if finalReplacementIDs != currentReplacementIDs {
+            // History resolution can supply Scheduled values absent from the PDF. Present that
+            // resolved plan before authorizing any newly discovered replacement target.
+            if self.pendingImport?.id == confirmationID,
+               let resolvedSchedule = Self.buildCrewAccessSchedule(from: json, modifiedAt: Date()) {
+                self.pendingImport = PendingImport(
+                    id: confirmationID,
+                    source: pendingImport.source,
+                    sourceFileName: pendingImport.sourceFileName,
+                    tripId: pendingImport.tripId,
+                    tripDate: pendingImport.tripDate,
+                    parsedSchedule: CrewAccessScheduleIdentity.project(resolvedSchedule, domicile: domicile),
+                    jsonPayload: json,
+                    warnings: pendingImport.warnings,
+                    errors: pendingImport.errors,
+                    createdAt: pendingImport.createdAt,
+                    rawExtractStats: pendingImport.rawExtractStats
+                )
+                crewAccessImportMessage = "Resolved trip history changed the replacement targets. Review the updated import details before confirming."
+            }
+            return false
+        }
+
         let incomingTripKey: String
         do {
             incomingTripKey = try Self.strictScheduledCrewAccessTripKey(
@@ -3843,13 +3930,15 @@ final class AppViewModel: ObservableObject {
         do {
             // Compute overlap IDs before any writes so we can roll back cleanly.
             // Deletion happens AFTER the new import is committed (see below).
-            let overlapCandidates = importReplacementCandidates(incomingScheduleID: schedule.id, incomingJSON: json)
+            let overlapCandidates = finalReplacementCandidates
                 .filter { $0.reason == .timeOverlap }
             let overlapIDs = Set(
                 overlapCandidates
                     .map(\.id)
             )
-            let overlapSchedules = crewAccessSchedules.filter { overlapIDs.contains($0.id) }
+            let overlapSchedules = crewAccessSchedules.filter {
+                overlapIDs.contains(CrewAccessScheduleIdentity.project($0, domicile: domicile).id)
+            }
             let overlapTripKeys = Set(
                 overlapSchedules.flatMap { Self.crewAccessTripKeys(for: $0, domicile: domicile) }
             )
@@ -3920,7 +4009,10 @@ final class AppViewModel: ObservableObject {
                 )
                 // Rebuild only in-memory derived state here. Retention deletion, cache/defaults
                 // persistence, sharing tasks and notification work are post-commit side effects.
-                try rebuildCrewAccessSchedulesForImportCommit(domicile: domicile)
+                try rebuildCrewAccessSchedulesForImportCommit(
+                    domicile: domicile,
+                    confirmedTripKey: incomingTripKey
+                )
                 try importCommitVerificationFaultInjector?(jsonWriteContext.finalURL)
                 // The reconcile above rebuilds the Timeline from the JSON directory. If the trip
                 // the user just confirmed is not in the result, the import did not succeed no
@@ -3985,15 +4077,6 @@ final class AppViewModel: ObservableObject {
             discardStashedStaleCrewAccessJSONFilesBestEffort(staleStashes)
             discardStashedStaleCrewAccessJSONFilesBestEffort(overlapStashes)
 
-            // First irreversible derived-state boundary. The canonical file and committed cleanup
-            // journal are now durable, so retention, cache/defaults, sharing and notifications may
-            // run without needing to participate in rollback.
-            await applyCrewAccessRetentionPolicy(
-                protectedURLs: [jsonWriteContext.finalURL],
-                diagnosticOrigin: "import-confirm-post-commit",
-                forceReconcileSideEffects: true
-            )
-
             recordExplicitCrewAccessReimport(
                 tripKeys: [incomingTripKey],
                 payloadFingerprint: isInboxImport ? nil : Self.canonicalFingerprint(json)
@@ -4013,27 +4096,39 @@ final class AppViewModel: ObservableObject {
                 }
             }
 
+            lastImportDidReplaceExistingTrip = isReplacement
+            if isReplacement {
+                lastImportSummaryMessage = "Updated existing CrewAccess trip \(schedule.label)."
+            } else {
+                lastImportSummaryMessage = "Imported new CrewAccess trip \(schedule.label)."
+            }
+            if let confirmationFingerprint {
+                importFingerprintLedger.markConsumed(confirmationFingerprint)
+            }
+            if self.pendingImport?.id == confirmationID {
+                self.pendingImport = nil
+                pendingImportFingerprint = nil
+                tdhExportInboxPendingContext = nil
+                hasQueuedImport = false
+                importInProgress = false
+                crewAccessImportMessage = "CrewAccess import complete: \(json.tripId) (\(schedule.legCount) legs)."
+                errorMessage = nil
+                startExternalConsumerIfNeeded()
+            }
+
+            // The verified local commit owns no actionable preview. Keep the transaction gate
+            // through post-commit work and publication, without delaying preview finalization.
+            if let mode = deferredImportCountdownRefreshMode {
+                await refreshFlightCountdownPresentation(mode: mode)
+            }
+            await applyCrewAccessRetentionPolicy(
+                protectedURLs: [jsonWriteContext.finalURL],
+                diagnosticOrigin: "import-confirm-post-commit",
+                forceReconcileSideEffects: true
+            )
             if isReplacement {
                 await runReplacementDerivedStateInvalidationBestEffort()
             }
-
-            lastImportDidReplaceExistingTrip = isReplacement
-            if isReplacement {
-                lastImportSummaryMessage = "Updated existing CrewAccess trip \(schedule.id)."
-            } else {
-                lastImportSummaryMessage = "Imported new CrewAccess trip \(schedule.id)."
-            }
-            if let pendingImportFingerprint {
-                importFingerprintLedger.markConsumed(pendingImportFingerprint)
-            }
-            self.pendingImport = nil
-            pendingImportFingerprint = nil
-            tdhExportInboxPendingContext = nil
-            hasQueuedImport = false
-            importInProgress = false
-            startExternalConsumerIfNeeded()
-            crewAccessImportMessage = "CrewAccess import complete: \(json.tripId) (\(schedule.legCount) legs)."
-            errorMessage = nil
             await rescheduleNotificationsIfAuthorized()
             if isInboxImport {
                 _ = await flushTDHExportInboxCleanupOnce()
@@ -4085,20 +4180,24 @@ final class AppViewModel: ObservableObject {
             // Reached only after the rollback above restored the pre-import state, so "no changes
             // were applied" is accurate. This attempt is then released so the same PDF or a
             // distinct delivery can be retried immediately.
-            crewAccessImportMessage = "Import failed: \(error.userFacingDescription) No changes were applied."
+            if self.pendingImport?.id == confirmationID {
+                crewAccessImportMessage = "Import failed: \(error.userFacingDescription) No changes were applied."
+            }
             logger.error(
                 "[ImportConfirm] rejected reason=commit_verification error=\(error.diagnosticDescription, privacy: .public)"
             )
             logNonFatal("CrewAccess confirm verification failed: \(error.diagnosticDescription)")
-            finishTerminalCrewAccessImportFailure()
+            finishTerminalCrewAccessImportFailure(importID: confirmationID, fingerprint: confirmationFingerprint)
             return false
         } catch {
-            crewAccessImportMessage = "Import failed: unable to write CrewAccess JSON. No changes were applied."
+            if self.pendingImport?.id == confirmationID {
+                crewAccessImportMessage = "Import failed: unable to write CrewAccess JSON. No changes were applied."
+            }
             logger.error(
                 "[ImportConfirm] rejected reason=transaction_failure error=\(error.localizedDescription, privacy: .public)"
             )
             logNonFatal("CrewAccess confirm transaction failed: \(error.localizedDescription)")
-            finishTerminalCrewAccessImportFailure()
+            finishTerminalCrewAccessImportFailure(importID: confirmationID, fingerprint: confirmationFingerprint)
             return false
         }
     }
@@ -4141,10 +4240,11 @@ final class AppViewModel: ObservableObject {
     /// A commit failure is terminal for this Preview, not an active delivery and not a dismissal.
     /// Releasing the active claim instead of marking it dismissed preserves immediate same-PDF
     /// retry while clearing the Preview gate lets a distinct queued or browser import proceed.
-    private func finishTerminalCrewAccessImportFailure() {
-        if let pendingImportFingerprint {
-            importFingerprintLedger.releaseActiveClaim(pendingImportFingerprint)
+    private func finishTerminalCrewAccessImportFailure(importID: UUID, fingerprint: String?) {
+        if let fingerprint {
+            importFingerprintLedger.releaseActiveClaim(fingerprint)
         }
+        guard pendingImport?.id == importID else { return }
         pendingImport = nil
         pendingImportFingerprint = nil
         tdhExportInboxPendingContext = nil
@@ -4260,7 +4360,7 @@ final class AppViewModel: ObservableObject {
         }
 
         // What reconcile should have produced from that file.
-        guard let expected = Self.buildCrewAccessSchedule(from: decoded, modifiedAt: Date()) else {
+        guard let expected = Self.buildCrewAccessSchedule(from: decoded, modifiedAt: Date(), domicile: domicile) else {
             throw CrewAccessImportCommitError.expectedScheduleUnbuildable(tripID: decoded.tripId)
         }
 
@@ -4359,7 +4459,10 @@ final class AppViewModel: ObservableObject {
         await rescheduleNotificationsIfAuthorized()
     }
 
-    func discardPendingImport() async {
+    func discardPendingImport(expectedImportID: UUID? = nil) async {
+        guard let id = pendingImport?.id,
+              expectedImportID == nil || expectedImportID == id,
+              confirmingImportID != id else { return }
         if let pendingImportFingerprint {
             importFingerprintLedger.markDismissed(pendingImportFingerprint)
         }
@@ -4425,7 +4528,8 @@ final class AppViewModel: ObservableObject {
             let payload = try? JSONDecoder().decode(CrewAccessTripJSON.self, from: data),
             let schedule = buildCrewAccessSchedule(
                 from: payload,
-                modifiedAt: values.contentModificationDate ?? Date()
+                modifiedAt: values.contentModificationDate ?? Date(),
+                domicile: domicile
             ),
             scheduleIDs.contains(schedule.id),
             let tripKey = try? strictScheduledCrewAccessTripKey(
@@ -4456,8 +4560,9 @@ final class AppViewModel: ObservableObject {
         incomingScheduleID: String,
         incomingJSON: CrewAccessTripJSON
     ) -> [TripImportReplacementCandidate] {
-        let incomingPairing = incomingJSON.tripId
-        let domicile = verifiedIdentity?.domicile ?? DomicileSupport.defaultDomicile
+        let incomingPairing = Self.normalizedCrewAccessTripID(incomingJSON.tripId)
+        guard let domicile = verifiedIdentity?.domicile,
+              !domicile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         // Two resolutions, deliberately (INV-012).
         //
         // `newStart` / `newEnd` are the *operational* bounds and stay Actual-preferred, because
@@ -4493,18 +4598,9 @@ final class AppViewModel: ObservableObject {
         incomingDayKeys.formUnion(Self.tripInformationDayKeys(incomingJSON.tripInformationDate))
 
         var candidates: [TripImportReplacementCandidate] = []
-        for existing in crewAccessSchedules {
-            let existingPairings = Set(existing.legs.map(\.pairing))
-            if existing.id == incomingScheduleID {
-                // Same schedule (normal re-import of same Trip ID). Show orange warning.
-                candidates.append(TripImportReplacementCandidate(
-                    id: existing.id,
-                    tripId: existingPairings.sorted().joined(separator: ", "),
-                    pairings: existingPairings,
-                    reason: .sameTripID
-                ))
-                continue
-            }
+        for source in crewAccessSchedules {
+            let existing = CrewAccessScheduleIdentity.project(source, domicile: domicile)
+            let existingPairings = Set(existing.legs.map { Self.normalizedCrewAccessTripID($0.pairing) })
             if existingPairings.contains(incomingPairing),
                let incomingKey = Self.crewAccessTripKey(
                 tripID: incomingPairing,
@@ -4622,15 +4718,13 @@ final class AppViewModel: ObservableObject {
     }
 
     func listCrewAccessImportFiles() async -> [CrewAccessImportFile] {
-        let scheduleReferences = crewAccessSchedules.map {
+        let domicile = verifiedIdentity?.domicile
+        let scheduleReferences = crewAccessSchedules.map { schedule in
             CrewAccessScheduleReference(
-                id: $0.id,
-                label: $0.label,
-                pairings: Set($0.legs.map(\.pairing)),
-                tripKeys: Self.crewAccessTripKeys(
-                    for: $0,
-                    domicile: verifiedIdentity?.domicile ?? DomicileSupport.defaultDomicile
-                )
+                id: domicile.map { CrewAccessScheduleIdentity.project(schedule, domicile: $0).id } ?? schedule.id,
+                label: schedule.label,
+                pairings: Set(schedule.legs.map(\.pairing)),
+                tripKeys: domicile.map { Self.crewAccessTripKeys(for: schedule, domicile: $0) } ?? []
             )
         }
         let directory = crewAccessImportsDirectory
@@ -4665,9 +4759,13 @@ final class AppViewModel: ObservableObject {
                         fallbackDate: modifiedAt
                     )
                     let displayName = "\(displayDateResult.dateString)_\(tripId)"
+                    let strictTripKey = domicile.flatMap { ownerDomicile -> String? in
+                        guard let data = try? Data(contentsOf: url),
+                              let payload = try? JSONDecoder().decode(CrewAccessTripJSON.self, from: data) else { return nil }
+                        return try? Self.strictScheduledCrewAccessTripKey(payload: payload, domicile: ownerDomicile)
+                    }
                     let matchedScheduleId = Self.matchScheduleID(
-                        tripId: tripId,
-                        tripInformationDate: header?.tripInformationDate,
+                        tripKey: strictTripKey,
                         scheduleReferences: scheduleReferences
                     )
                     return CrewAccessImportFile(
@@ -4767,7 +4865,7 @@ final class AppViewModel: ObservableObject {
             return
         }
         var rebuiltSchedules = await Task.detached(priority: .utility) {
-            Self.loadCrewAccessSchedulesFromImportFiles(directory: directory).filter { schedule in
+            Self.loadCrewAccessSchedulesFromImportFiles(directory: directory, domicile: domicile).filter { schedule in
                 Self.crewAccessTripKeys(for: schedule, domicile: domicile).isDisjoint(with: deletedKeys)
             }
         }.value
@@ -4818,13 +4916,16 @@ final class AppViewModel: ObservableObject {
     /// Transaction-local rebuild used by Confirm before verification and cleanup journaling.
     /// It intentionally mutates only rollback-captured memory. Cache/defaults, LogTen, sharing,
     /// retention deletion, widgets and notifications remain behind the committed boundary.
-    private func rebuildCrewAccessSchedulesForImportCommit(domicile: String) throws {
+    private func rebuildCrewAccessSchedulesForImportCommit(domicile: String, confirmedTripKey: String) throws {
         guard verifiedIdentity?.domicile == domicile else {
             throw CrewAccessImportCommitError.verifiedDomicileMissing
         }
-        let deletedKeys = Set(deletedCrewAccessTripIntents.keys)
+        // Only this explicitly confirmed key may re-enter the rollback-safe candidate state.
+        // Its durable deletion intent remains intact until verification and journaling succeed.
+        let deletedKeys = Set(deletedCrewAccessTripIntents.keys).subtracting([confirmedTripKey])
         var rebuilt = Self.loadCrewAccessSchedulesFromImportFiles(
-            directory: crewAccessImportsDirectory
+            directory: crewAccessImportsDirectory,
+            domicile: domicile
         ).filter { schedule in
             Self.crewAccessTripKeys(for: schedule, domicile: domicile).isDisjoint(with: deletedKeys)
         }
@@ -4835,6 +4936,14 @@ final class AppViewModel: ObservableObject {
     }
 
     func updateCrewAccessRegistration(for leg: TripLeg, registration rawValue: String?) async throws {
+        guard let domicile = verifiedIdentity?.domicile else {
+            throw NSError(
+                domain: "CrewAccessRegistration",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Verified domicile is required."]
+            )
+        }
+
         let registration = rawValue?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
@@ -4849,7 +4958,7 @@ final class AppViewModel: ObservableObject {
         let matching = payloads.filter { candidate in
             Self.normalizedCrewAccessTripID(candidate.tripId)
                 == Self.normalizedCrewAccessTripID(leg.pairing)
-                && Self.buildCrewAccessSchedule(from: candidate, modifiedAt: Date())?.id == leg.payPeriod
+                && Self.buildCrewAccessSchedule(from: candidate, modifiedAt: Date(), domicile: domicile)?.id == leg.payPeriod
                 && candidate.items.contains { Self.crewAccessItem($0, matches: leg) }
         }
         guard let payload = Self.latestCrewAccessPayload(in: matching) else {
@@ -4885,14 +4994,6 @@ final class AppViewModel: ObservableObject {
             crew: payload.crew,
             items: updatedItems
         )
-
-        guard let domicile = verifiedIdentity?.domicile else {
-            throw NSError(
-                domain: "CrewAccessRegistration",
-                code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "Verified domicile is required."]
-            )
-        }
 
         beginCrewAccessImportTransaction(diagnosticOrigin: "registration-update")
         defer { endCrewAccessImportTransaction(diagnosticOrigin: "registration-update") }
@@ -4967,7 +5068,7 @@ final class AppViewModel: ObservableObject {
         logger.info("[CrewAccessFileDelete] start files=\(urls.count, privacy: .public)")
         let scheduleReferences = crewAccessSchedules.map {
             CrewAccessScheduleReference(
-                id: $0.id,
+                id: CrewAccessScheduleIdentity.project($0, domicile: domicile).id,
                 label: $0.label,
                 pairings: Set($0.legs.map(\.pairing)),
                 tripKeys: Self.crewAccessTripKeys(
@@ -5004,16 +5105,16 @@ final class AppViewModel: ObservableObject {
             )
         }.value
 
-        let scheduleIDsToRemove = Set(deletionResults.flatMap(\.matchedScheduleIDs))
+        let scheduleIDsToRemove = Set(deletionResults.filter(\.deleted).flatMap(\.matchedScheduleIDs))
         let beforePairings = Set(crewAccessSchedules.flatMap { $0.legs.map(\.pairing) })
         let schedulesBeforeDeletion = crewAccessSchedules
         if !scheduleIDsToRemove.isEmpty {
             crewAccessSchedules = crewAccessSchedules.compactMap { schedule in
-                scheduleIDsToRemove.contains(schedule.id) ? nil : schedule
+                scheduleIDsToRemove.contains(CrewAccessScheduleIdentity.project(schedule, domicile: domicile).id) ? nil : schedule
             }
         }
         let removedForLogTen = schedulesBeforeDeletion.compactMap { schedule -> PayPeriodSchedule? in
-            let removedLegs = scheduleIDsToRemove.contains(schedule.id) ? schedule.legs : []
+            let removedLegs = scheduleIDsToRemove.contains(CrewAccessScheduleIdentity.project(schedule, domicile: domicile).id) ? schedule.legs : []
             guard !removedLegs.isEmpty else { return nil }
             return PayPeriodSchedule(
                 id: schedule.id,
@@ -5116,13 +5217,24 @@ final class AppViewModel: ObservableObject {
         defer { isDeletingCrewAccessTrips = false }
         logger.info("[CrewAccessDelete] start ids=\(ids.sorted().joined(separator: ","), privacy: .private)")
 
-        let toDelete = crewAccessSchedules.filter { ids.contains($0.id) }
+        let projected = crewAccessSchedules.map { CrewAccessScheduleIdentity.project($0, domicile: domicile) }
+        var resolvedIDs = Set<String>()
+        for id in ids {
+            let exact = Set(projected.filter { $0.id == id }.map(\.id))
+            let legacy = Set(zip(crewAccessSchedules, projected).filter { $0.0.id == id }.map { $0.1.id })
+            let matches = exact.isEmpty ? legacy : exact
+            guard matches.count <= 1 else {
+                crewAccessDeleteMessage = "Trip identity changed. Review the current trips before deleting."
+                return
+            }
+            resolvedIDs.formUnion(matches)
+        }
+        let toDelete = projected.filter { resolvedIDs.contains($0.id) }
         guard !toDelete.isEmpty else {
             crewAccessDeleteMessage = "No matching CrewAccess trips were found."
             return
         }
 
-        let scheduleIDsToDelete = toDelete.map(\.id)
         let tripKeysToDelete = Array(Set(toDelete.flatMap { Self.crewAccessTripKeys(for: $0, domicile: domicile) }))
         guard !tripKeysToDelete.isEmpty else {
             crewAccessDeleteMessage = "The scheduled identity for this CrewAccess trip could not be resolved."
@@ -5130,7 +5242,7 @@ final class AppViewModel: ObservableObject {
         }
 
         preservePastLogTenRecords(from: toDelete)
-        crewAccessSchedules.removeAll { ids.contains($0.id) }
+        crewAccessSchedules = projected.filter { !resolvedIDs.contains($0.id) }
         pruneCrewAccessLegImportReferenceTimes()
         schedules = mergeAndSortSchedules(crew: crewAccessSchedules, bidpro: bidproSchedules)
         handleSchedulesChangedForSharing()
@@ -5185,8 +5297,6 @@ final class AppViewModel: ObservableObject {
 #endif
         let fileDeleteResult = await Task.detached(priority: .utility) {
             Self.deleteCrewAccessImportFilesBestEffort(
-                scheduleIDs: scheduleIDsToDelete,
-                tripIDs: Array(Set(toDelete.flatMap { $0.legs.map(\.pairing) })),
                 tripKeys: tripKeysToDelete,
                 directory: importsDirectory,
                 domicile: domicile,
@@ -5572,10 +5682,26 @@ final class AppViewModel: ObservableObject {
         mode: FlightCountdownRefreshMode,
         nowUTC: Date = Date()
     ) async {
+        // Mounted Roster views observe transaction-local schedule revisions. They must not
+        // publish that candidate generation while cleanup-journal persistence can still fail.
+        if isCrewAccessImportTransactionActive, isPendingImportConfirmationInProgress {
+            if case .destructiveRebuild? = deferredImportCountdownRefreshMode {
+                return
+            }
+            deferredImportCountdownRefreshMode = mode
+            return
+        }
+        let effectiveMode: FlightCountdownRefreshMode
+        if case .destructiveRebuild? = deferredImportCountdownRefreshMode {
+            effectiveMode = .destructiveRebuild
+        } else {
+            effectiveMode = mode
+        }
+        deferredImportCountdownRefreshMode = nil
         let snapshot = homeWidgetScheduleSnapshot(nowUTC: nowUTC)
         await flightCountdownCoordinator.refreshHomeWidget(
             snapshot: snapshot,
-            mode: mode
+            mode: effectiveMode
         )
         operationalCountdownOutput = nextFlightCountdownOutput(nowUTC: nowUTC)
     }
@@ -5734,7 +5860,8 @@ final class AppViewModel: ObservableObject {
         domicile: String,
         persistSideEffects: Bool = true
     ) throws {
-        var updatedCrewAccess = crewAccessSchedules
+        let imported = CrewAccessScheduleIdentity.project(imported, domicile: domicile)
+        var updatedCrewAccess = crewAccessSchedules.map { CrewAccessScheduleIdentity.project($0, domicile: domicile) }
         let importConfirmedAt = Date()
         for leg in imported.legs {
             let key = Self.logTenLegDedupKey(for: leg)
@@ -5745,10 +5872,7 @@ final class AppViewModel: ObservableObject {
         let importedTripKeys = Self.crewAccessTripKeys(for: imported, domicile: domicile)
         updatedCrewAccess = updatedCrewAccess.compactMap { schedule in
             let remainingLegs = schedule.legs.filter { leg in
-                guard let key = Self.crewAccessTripKey(for: leg, domicile: domicile) else {
-                    return true
-                }
-                return !importedTripKeys.contains(key)
+                !importedTripKeys.contains { leg.payPeriod == "CA:\($0)" }
             }
             guard !remainingLegs.isEmpty else { return nil }
             return PayPeriodSchedule(
@@ -6655,26 +6779,13 @@ final class AppViewModel: ObservableObject {
         defaults.removeObject(forKey: legacyKey)
     }
 
-    /// Bid Period identity for a leg.
-    ///
-    /// Scheduled, never Actual (INV-012). This key is the deletion / tombstone / retention
-    /// identity, so it has to be stable across the life of the trip. `depUTC` resolves Actual
-    /// first, so using it here let a delayed departure that crossed the 03:00 domicile-local Bid
-    /// Period boundary silently re-key a trip that was already on disk under the old key.
-    private nonisolated static func crewAccessTripKey(for leg: TripLeg, domicile: String) -> String? {
-        crewAccessTripKey(
-            tripID: leg.pairing,
-            startUTC: LegConnectionTextBuilder.parseUTC(leg.plannedDepartureUTC),
-            endUTC: LegConnectionTextBuilder.parseUTC(leg.plannedArrivalUTC),
-            domicile: domicile
-        )
-    }
-
+    /// One initial Scheduled identity per Trip container, even when later legs cross a BP
+    /// boundary. Display/Actual timestamps and monthly labels never authorize deletion.
     private nonisolated static func crewAccessTripKeys(
         for schedule: PayPeriodSchedule,
         domicile: String
     ) -> Set<String> {
-        Set(schedule.legs.compactMap { crewAccessTripKey(for: $0, domicile: domicile) })
+        CrewAccessScheduleIdentity.tripKeys(for: schedule, domicile: domicile)
     }
 
     private nonisolated static func deleteCrewAccessImportFilesOutsideRetainedBidPeriods(
@@ -6737,11 +6848,12 @@ final class AppViewModel: ObservableObject {
     }
 
     private nonisolated static func loadCrewAccessSchedulesFromImportFiles(
-        directory: URL?
+        directory: URL?,
+        domicile: String
     ) -> [PayPeriodSchedule] {
         let payloads = loadCrewAccessTripJSONPayloadsFromImportFilesSync(directory: directory)
         return payloads.compactMap { payload, modifiedAt in
-            buildCrewAccessSchedule(from: payload, modifiedAt: modifiedAt)
+            buildCrewAccessSchedule(from: payload, modifiedAt: modifiedAt, domicile: domicile)
         }.sorted { lhs, rhs in
             let lhsKey = lhs.legs.compactMap(\.depUTC).sorted().first ?? lhs.label
             let rhsKey = rhs.legs.compactMap(\.depUTC).sorted().first ?? rhs.label
@@ -6943,11 +7055,16 @@ final class AppViewModel: ObservableObject {
     /// Internal rather than private so tests can build the *same* schedule the import path builds.
     /// Hand-rolled test schedules drift from the production leg/trip key formats and then assert
     /// against keys that never occur in the app.
-    nonisolated static func buildCrewAccessSchedule(from payload: CrewAccessTripJSON, modifiedAt: Date) -> PayPeriodSchedule? {
-        TripDataHubParser.CrewAccessCanonicalizer.buildCrewAccessSchedule(
-            from: payload,
-            modifiedAt: modifiedAt
-        )
+    nonisolated static func buildCrewAccessSchedule(
+        from payload: CrewAccessTripJSON,
+        modifiedAt: Date,
+        domicile: String? = nil
+    ) -> PayPeriodSchedule? {
+        guard let schedule = TripDataHubParser.CrewAccessCanonicalizer.buildCrewAccessSchedule(
+            from: payload, modifiedAt: modifiedAt
+        ) else { return nil }
+        return domicile.map { CrewAccessScheduleIdentity.project(schedule, domicile: $0) }
+            ?? CrewAccessScheduleIdentity.projectLegacy(schedule)
     }
 
     /// Combines one newly observed PDF generation with the durable per-leg history from the
@@ -7123,21 +7240,11 @@ final class AppViewModel: ObservableObject {
     }
 
     private nonisolated static func matchScheduleID(
-        tripId: String,
-        tripInformationDate: String?,
+        tripKey: String?,
         scheduleReferences: [CrewAccessScheduleReference]
     ) -> String? {
-        if let key = crewAccessTripKey(
-            tripID: tripId,
-            tripInformationDate: tripInformationDate,
-            fallbackDate: nil
-        ),
-           let matched = scheduleReferences.first(where: { $0.tripKeys.contains(key) }) {
-            return matched.id
-        }
-        return scheduleReferences.first { ref in
-            ref.id == tripId || ref.label.contains(tripId) || ref.pairings.contains(tripId)
-        }?.id
+        guard let tripKey else { return nil }
+        return scheduleReferences.first { $0.tripKeys.contains(tripKey) }?.id
     }
 
     private nonisolated static func deleteCrewAccessImportFilesAndCollectMatches(
@@ -7205,8 +7312,6 @@ final class AppViewModel: ObservableObject {
     }
 
     private nonisolated static func deleteCrewAccessImportFilesBestEffort(
-        scheduleIDs: [String],
-        tripIDs: [String] = [],
         tripKeys: [String],
         directory: URL?,
         domicile: String,
@@ -7214,8 +7319,6 @@ final class AppViewModel: ObservableObject {
     ) -> (deleted: Int, failures: Int, deletedFileNames: [String]) {
         struct ImportFileHeader {
             let url: URL
-            let name: String
-            let tripID: String?
             let tripKey: String?
         }
 
@@ -7239,9 +7342,9 @@ final class AppViewModel: ObservableObject {
         }
 
         let tripKeySet = Set(tripKeys)
-        let tripIDSet = Set(tripIDs.map(normalizedCrewAccessTripID))
         let files = urls.compactMap { url -> ImportFileHeader? in
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+            guard url.pathExtension.lowercased() == "json",
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
                   values.isRegularFile == true else {
                 return nil
             }
@@ -7251,30 +7354,20 @@ final class AppViewModel: ObservableObject {
                let payloadTripID = Optional(payload.tripId.trimmingCharacters(in: .whitespacesAndNewlines)),
                !payloadTripID.isEmpty {
                 headerTripKey = try? strictScheduledCrewAccessTripKey(payload: payload, domicile: domicile)
-                return ImportFileHeader(url: url, name: url.lastPathComponent, tripID: payloadTripID, tripKey: headerTripKey)
+                return ImportFileHeader(url: url, tripKey: headerTripKey)
             } else {
                 headerTripKey = nil
             }
-            return ImportFileHeader(url: url, name: url.lastPathComponent, tripID: nil, tripKey: headerTripKey)
+            return ImportFileHeader(url: url, tripKey: headerTripKey)
         }
 
         var deletedCount = 0
         var failedCount = 0
         var deletedFileNames: [String] = []
         for file in files {
-            let name = file.name
-            let matchesScheduleID = scheduleIDs.contains { scheduleID in
-                let safeID = scheduleID.replacingOccurrences(of: "/", with: "-")
-                return name.hasPrefix("\(safeID)_") || name.contains(scheduleID) || name.contains(safeID)
-            }
-            let matchesPayloadTripID = file.tripID.map { tripID in
-                let normalizedTripID = normalizedCrewAccessTripID(tripID)
-                return tripIDSet.contains(normalizedTripID) || scheduleIDs.contains { scheduleID in
-                    scheduleID == tripID || scheduleID.contains(tripID)
-                }
-            } ?? false
-            let matchesPayloadTripKey = file.tripKey.map { tripKeySet.contains($0) } ?? false
-            let shouldDelete = matchesScheduleID || matchesPayloadTripID || matchesPayloadTripKey
+            // A filename, monthly label or pairing can alias another BP. Only the strict
+            // Scheduled identity authorizes this implicit source-file deletion.
+            let shouldDelete = file.tripKey.map { tripKeySet.contains($0) } ?? false
             guard shouldDelete else { continue }
 
             do {
@@ -7286,7 +7379,7 @@ final class AppViewModel: ObservableObject {
                 )
                 try fm.removeItem(at: file.url)
                 deletedCount += 1
-                deletedFileNames.append(name)
+                deletedFileNames.append(file.url.lastPathComponent)
                 logger.info("[CrewAccessDelete] deletedFile=\(file.url.path, privacy: .private)")
             } catch {
                 failedCount += 1
@@ -8845,7 +8938,7 @@ final class AppViewModel: ObservableObject {
                 requestedAt: connection.requestedAt,
                 linkedAt: connection.linkedAt,
                 acceptedAt: connection.acceptedAt,
-                sharedSchedules: connection.sharedSchedules,
+                sharedSchedules: Self.newerFriendSchedules(connection.sharedSchedules, []),
                 sharedTimelineCards: connection.sharedTimelineCards
             )
             if let index = normalized.firstIndex(where: { $0.employeeID == employeeID }) {
@@ -8893,23 +8986,27 @@ final class AppViewModel: ObservableObject {
         _ lhs: [PayPeriodSchedule],
         _ rhs: [PayPeriodSchedule]
     ) -> [PayPeriodSchedule] {
-        // Friend caches can contain different pay periods. Comparing only each
-        // array's maximum timestamp lets one recently updated period discard
-        // unrelated periods known only to the other device.
-        //
-        // Both arrays arrive from another user's device, so duplicate ids must be
-        // treated as ordinary input, never as a precondition. `PayPeriodSchedule.id`
-        // is the CrewAccess label (e.g. "CA26-07-A70606") built one-per-import-file,
-        // and the same trip can legitimately exist under both a legacy and a current
-        // file name — `Dictionary(uniqueKeysWithValues:)` would trap on that.
-        //
-        // Deliberately no early return when one side is empty: a lone array can carry
-        // duplicate ids of its own, and short-circuiting would pass them through
-        // un-collapsed. Every input reaches the same merge so the result is always
-        // deduplicated and ordered consistently.
+        // A friend's domicile is not part of this legacy payload. Preserve canonical IDs from
+        // owner-projected snapshots and use Scheduled provenance to disambiguate old monthly IDs.
+        // An exact Scheduled anchor can link a legacy snapshot to one unambiguous canonical ID;
+        // uncertain revisions remain separate rather than deleting another BP's Trip.
+        let projected = (lhs + rhs).map(CrewAccessScheduleIdentity.projectLegacy)
+        var canonicalIDsBySignature: [String: Set<String>] = [:]
+        for schedule in projected where CrewAccessScheduleIdentity.isCanonicalID(schedule.id) {
+            if let signature = CrewAccessScheduleIdentity.scheduledSignature(schedule) {
+                canonicalIDsBySignature[signature, default: []].insert(schedule.id)
+            }
+        }
         var mergedByID: [String: PayPeriodSchedule] = [:]
-        mergedByID.reserveCapacity(lhs.count + rhs.count)
-        for schedule in lhs + rhs {
+        mergedByID.reserveCapacity(projected.count)
+        for source in projected {
+            var schedule = source
+            if !CrewAccessScheduleIdentity.isCanonicalID(source.id),
+               let signature = CrewAccessScheduleIdentity.scheduledSignature(source),
+               let canonicalIDs = canonicalIDsBySignature[signature], canonicalIDs.count == 1,
+               let canonicalID = canonicalIDs.first {
+                schedule = CrewAccessScheduleIdentity.replacingContainerID(source, with: canonicalID)
+            }
             if let existing = mergedByID[schedule.id] {
                 mergedByID[schedule.id] = Self.newerSchedule(existing, schedule)
             } else {
