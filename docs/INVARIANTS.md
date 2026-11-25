@@ -307,3 +307,17 @@ Timeline visibility MUST NOT cancel, hide, or alter report notifications or the 
 **Why:** A TripDataHub trip represents a sequence that leaves base and eventually returns to base. Zero- and one-leg results are incomplete imports, not valid trips.
 
 **Enforced by:** `CrewAccessTripLegCountValidator`, `AppViewModel.importCrewAccessPDFDataWithResult`, and focused import/retry tests covering zero, one, two, and more-than-two legs.
+
+---
+
+## INV-023: TDH Export Inbox Uses Scheduled-Only Canonical Identity
+
+**Rule:** Confirmation and commit verification derive the logical trip key from the earliest parseable `stdUtc ?? originalStdUtc`; only when scheduled departure is absent may the latest parseable `staUtc ?? originalStaUtc` be used. `startUtc`, `endUtc`, ATD/ATA, and `tripInformationDate` are never identity fallbacks. Schema-v1 `startUtc`/`endUtc` are operational fields and are never promoted into Scheduled history during merge. Explicit Scheduled observations remain valid when numerically equal to Actual observations: an on-time flight does not lose its Scheduled identity. Provenance comes from the observation fields and history contract, not timestamp inequality.
+
+**Fail-closed requirements:** Confirmation, verification, and reconciliation require verified domicile. Verification requires a buildable persisted schedule, a non-empty expected key set containing the incoming key, exactly one canonical JSON artifact owner, and exactly one rebuilt schedule owner.
+
+**Transaction boundary:** Before verification and committed cleanup-journal insertion succeed, only rollback-safe canonical writes, stashes, and in-memory rebuilds are allowed. Retention deletion, LogTen/defaults/cache persistence, notifications, invalidation, public-sync task creation, deletion-outbox writes, confirmed fingerprints, and ledger consumption are post-commit effects.
+
+**Deletion compatibility:** New deletion, tombstone, retention, and generation-fingerprint keys require verified domicile and strict Scheduled identity. `tripInformationDate` keys are read only to match already-persisted legacy outbox entries; they never authorize a new deletion or replacement.
+
+**Enforced by:** `CrewAccessCanonicalizer.mergeCrewAccessLegHistory`, `AppViewModel.strictScheduledCrewAccessTripKey`, `confirmPendingImport`, `verifyCrewAccessImportCommit`, and `reconcileCrewAccessSchedulesWithImportFiles`.

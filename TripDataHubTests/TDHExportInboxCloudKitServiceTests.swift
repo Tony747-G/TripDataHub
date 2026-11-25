@@ -516,7 +516,7 @@ final class TDHExportInboxCloudKitServiceTests: XCTestCase {
         await service.refresh(
             trigger: .debugManual,
             previewIsBusy: { previewBusy },
-            importPayload: { _ in importResult }
+            importPayload: { _, _ in importResult }
         )
     }
 

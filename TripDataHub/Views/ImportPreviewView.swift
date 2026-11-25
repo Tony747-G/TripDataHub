@@ -190,7 +190,7 @@ enum ImportPreviewStatusPolicy {
 
 enum ImportPreviewActionPolicy {
     static func isPreviewOnly(_ source: PendingImportSource) -> Bool {
-        source == .tdhExportInbox
+        false
     }
 
     static func canPresentReplacementConfirmation(
@@ -244,8 +244,7 @@ struct ImportPreviewView: View {
 
     private func preview(_ pending: PendingImport) -> some View {
         let presentation = ImportPreviewTripPresentation(pending: pending)
-        let isPreviewOnly = ImportPreviewActionPolicy.isPreviewOnly(pending.source)
-        let replacements = isPreviewOnly ? [] : viewModel.pendingImportReplacementCandidates
+        let replacements = viewModel.pendingImportReplacementCandidates
 
         return List {
             ImportPreviewTripSummary(
@@ -373,17 +372,10 @@ struct ImportPreviewView: View {
         .listSectionSpacing(4)
         .environment(\.defaultMinListHeaderHeight, 0)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isPreviewOnly {
-                ImportPreviewCloseBar {
-                    dismiss()
-                    Task {
-                        await viewModel.discardPendingImport()
-                    }
-                }
-            } else {
-                ImportPreviewActionBar(
+            ImportPreviewActionBar(
                     primaryTitle: replacements.isEmpty ? "Import" : "Replace Trip",
                     primaryRole: replacements.isEmpty ? nil : .destructive,
+                    cancelTitle: pending.source == .tdhExportInbox ? "Not Now" : "Cancel",
                     isPrimaryDisabled: !pending.canConfirm,
                     onPrimary: {
                         if replacements.isEmpty {
@@ -406,7 +398,6 @@ struct ImportPreviewView: View {
                         }
                     }
                 )
-            }
         }
     }
 
@@ -481,6 +472,7 @@ private struct ImportPreviewTripSummary: View {
 private struct ImportPreviewActionBar: View {
     let primaryTitle: String
     let primaryRole: ButtonRole?
+    let cancelTitle: String
     let isPrimaryDisabled: Bool
     let onPrimary: () -> Void
     let onCancel: () -> Void
@@ -512,7 +504,7 @@ private struct ImportPreviewActionBar: View {
 
     @ViewBuilder
     private var actionButtons: some View {
-        Button("Cancel", action: onCancel)
+        Button(cancelTitle, action: onCancel)
             .buttonStyle(.borderless)
             .controlSize(.regular)
             .foregroundStyle(.secondary)

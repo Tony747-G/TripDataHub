@@ -152,7 +152,7 @@ final class AppViewModelLogTenExportTests: XCTestCase {
     private func makeViewModel(
         notificationService: NextReportNotificationServiceProtocol = FakeNextReportNotificationService()
     ) -> AppViewModel {
-        AppViewModel(
+        let viewModel = AppViewModel(
             syncService: FakeTripBoardSyncService(),
             authService: FakeTripBoardAuthService(),
             cacheService: FakeScheduleCacheService(),
@@ -162,6 +162,19 @@ final class AppViewModelLogTenExportTests: XCTestCase {
             gemsVerificationCloudKitService: FakeGEMSVerificationCloudKitService(),
             tzResolver: FakeIATATimeZoneResolver()
         )
+        viewModel.verifiedIdentity = VerifiedIdentityProfile(
+            cloudKitRecordName: "_test_record",
+            name: "Test Pilot",
+            gemsID: "5550001",
+            domicile: "ANC",
+            equipment: "747",
+            seat: "CA",
+            dateOfHire: "2000-01-01",
+            isAdminEligible: false,
+            adminPolicyFingerprint: nil,
+            verifiedAt: Date()
+        )
+        return viewModel
     }
 
     private func schedule(id: String, legs: [TripLeg]) -> PayPeriodSchedule {

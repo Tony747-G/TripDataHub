@@ -182,7 +182,7 @@ final class ImportPreviewPresentationPolicyTests: XCTestCase {
         XCTAssertTrue(source.contains("confirmPendingImport(expectedReplacementIDs: [])"))
         XCTAssertTrue(source.contains("await viewModel.discardPendingImport()"))
         XCTAssertTrue(source.contains("primaryTitle: replacements.isEmpty ? \"Import\" : \"Replace Trip\""))
-        XCTAssertTrue(source.contains("Button(\"Cancel\", action: onCancel)"))
+        XCTAssertTrue(source.contains("Button(cancelTitle, action: onCancel)"))
     }
 
     func test_incompleteImportCancelDismissesAlertWithoutRequestingRetry() {
@@ -514,9 +514,9 @@ final class ImportPreviewPresentationPolicyTests: XCTestCase {
         XCTAssertTrue(settingsSource.contains("NavigationStack {\n                ImportPreviewView()"))
     }
 
-    func test_M2A_inboxPreviewRemainsCloseOnlyAndUsesDiscardPath() throws {
-        XCTAssertTrue(ImportPreviewActionPolicy.isPreviewOnly(.tdhExportInbox))
-        XCTAssertFalse(
+    func test_M2B_inboxPreviewUsesImportActionsAndNotNowDiscardPath() throws {
+        XCTAssertFalse(ImportPreviewActionPolicy.isPreviewOnly(.tdhExportInbox))
+        XCTAssertTrue(
             ImportPreviewActionPolicy.canPresentReplacementConfirmation(
                 source: .tdhExportInbox,
                 replacementCount: 1
@@ -528,14 +528,10 @@ final class ImportPreviewPresentationPolicyTests: XCTestCase {
             contentsOf: projectRoot.appendingPathComponent("TripDataHub/Views/ImportPreviewView.swift"),
             encoding: .utf8
         )
-        let previewOnlyBranch = try XCTUnwrap(source.range(of: "if isPreviewOnly"))
-        let actionBarBranch = try XCTUnwrap(source.range(of: "} else {", range: previewOnlyBranch.upperBound..<source.endIndex))
-        let closeOnlySource = String(source[previewOnlyBranch.lowerBound..<actionBarBranch.lowerBound])
-
-        XCTAssertTrue(closeOnlySource.contains("ImportPreviewCloseBar"))
-        XCTAssertTrue(closeOnlySource.contains("await viewModel.discardPendingImport()"))
-        XCTAssertFalse(closeOnlySource.contains("ImportPreviewActionBar"))
-        XCTAssertFalse(closeOnlySource.contains("confirmPendingImport"))
+        XCTAssertTrue(source.contains("ImportPreviewActionBar("))
+        XCTAssertTrue(source.contains("pending.source == .tdhExportInbox ? \"Not Now\" : \"Cancel\""))
+        XCTAssertTrue(source.contains("await viewModel.discardPendingImport()"))
+        XCTAssertTrue(source.contains("confirmPendingImport"))
     }
 
     private func previewLeg(
@@ -3273,13 +3269,14 @@ final class CrewAccessAutoPrintProbeTests: XCTestCase {
                 webView: popup,
                 completedURL: sessionURL
             )
+            XCTAssertTrue(coordinator.hasPendingAutoPrintStageTwoReadinessWork)
             if rejection == "stale-url" {
                 currentURL = URL(string: "https://example.invalid/not-zscaler")!
             } else {
                 viewModel.popupWebView = WKWebView()
             }
 
-            try? await Task.sleep(nanoseconds: 60_000_000)
+            await coordinator.waitForCurrentAutoPrintStageTwoReadinessTasks()
             XCTAssertEqual(readinessCallCount, 0, "\(rejection) must fail before Phase A")
             XCTAssertEqual(invocationCount, 0, "\(rejection) must never invoke")
             XCTAssertFalse(coordinator.hasPendingAutoPrintStageTwoReadinessWork)
@@ -4758,7 +4755,7 @@ final class ImportPreviewDensityTests: XCTestCase {
         let buttons = try XCTUnwrap(source.range(of: "private var actionButtons: some View"))
         let body = String(source[buttons.lowerBound...])
 
-        XCTAssertTrue(body.contains("Button(\"Cancel\", action: onCancel)"))
+        XCTAssertTrue(body.contains("Button(cancelTitle, action: onCancel)"))
         XCTAssertTrue(body.contains(".buttonStyle(.borderless)"), "Cancel is visually secondary")
         XCTAssertTrue(body.contains(".foregroundStyle(.secondary)"))
         XCTAssertTrue(body.contains(".buttonStyle(.borderedProminent)"), "the primary action stays prominent")

@@ -2139,6 +2139,14 @@ extension BrowserWebView {
                 || !autoPrintStageTwoObserverPopupIDs.isEmpty
         }
 
+        /// Wait for the currently registered samples, without substituting elapsed time for
+        /// their execution. Tests still assert that rejected samples clear every registry.
+        @MainActor
+        func waitForCurrentAutoPrintStageTwoReadinessTasks() async {
+            let tasks = Array(autoPrintStageTwoReadinessTasks.values)
+            for task in tasks { await task.value }
+        }
+
         /// Stage 2 structural preflight, called exactly once after the minimum settle delay. Only
         /// the exact dialog/button structure can pass; report stability and canvas diagnostics do
         /// not participate in the decision.

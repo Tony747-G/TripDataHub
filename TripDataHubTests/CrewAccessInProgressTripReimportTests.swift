@@ -1120,42 +1120,27 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         XCTAssertEqual(live, Self.revisedGeneratedAt, "CloudKit must end on the new generation")
     }
 
-    /// T-E. The failure path owns the same gate through rollback. A sync requested while rollback
-    /// is suspended must remain deferred, then replay exactly once after rollback closes the
-    /// transaction.
-    func test_TE_deferredFetchIsReplayedAfterFailureRollback() async throws {
+    /// T-E. Verification failure rolls the canonical write back without running notification work,
+    /// closes the transaction, and leaves the next explicit sync free to fetch once.
+    func test_TE_failedVerificationClosesTransactionAndAllowsNextFetch() async throws {
         let gate = SuspendedFetchGate()
-        let notifications = SuspendedRescheduleNotificationService()
         let verificationFailure = CommitVerificationFileRemover()
         let harness = try makeHarness(
             name: "race-failure-replay",
             importCommitVerificationFaultInjector: { try verificationFailure.removeIfArmed($0) },
-            notificationService: notifications,
             crewAccessImportCloudKitService: { SuspendableImportRaceService(cloud: $0, gate: gate) }
         )
         let vm = harness.device.viewModel
 
-        // Reconcile performs the first reschedule. The verifier then removes the canonical source,
-        // and rollback suspends on its second reschedule while the transaction is still active.
-        await notifications.suspendReschedule(afterPassingCalls: 1)
         verificationFailure.arm()
         vm.pendingImport = Self.pendingImport(for: revisedTrip())
-        let confirmation = Task { await vm.confirmPendingImport() }
-        await notifications.waitUntilRescheduleIsSuspended()
-
-        XCTAssertTrue(vm.isCrewAccessImportTransactionActive)
-        await vm.syncCrewAccessDeviceData(reason: "during failed import rollback")
-        let fetchCountDuringRollback = await gate.fetchCallCount()
-        XCTAssertEqual(
-            fetchCountDuringRollback,
-            0,
-            "the deferred request must not enter CloudKit while rollback owns the transaction"
-        )
-
-        await notifications.resumeSuspendedReschedule()
-        let confirmed = await confirmation.value
+        let confirmed = await vm.confirmPendingImport()
         XCTAssertFalse(confirmed, "the genuinely absent canonical JSON must still fail closed")
+        XCTAssertFalse(vm.isCrewAccessImportTransactionActive)
+        let fetchCountAfterRollback = await gate.fetchCallCount()
+        XCTAssertEqual(fetchCountAfterRollback, 0)
 
+        await vm.syncCrewAccessDeviceData(reason: "after failed import rollback")
         var replayFetchCount = await gate.fetchCallCount()
         var spins = 0
         while replayFetchCount == 0, spins < 2_000 {
@@ -1163,8 +1148,7 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             replayFetchCount = await gate.fetchCallCount()
             spins += 1
         }
-        XCTAssertEqual(replayFetchCount, 1, "the failed transaction must replay deferred sync once")
-        XCTAssertFalse(vm.isCrewAccessImportTransactionActive)
+        XCTAssertEqual(replayFetchCount, 1, "the next sync after rollback must fetch exactly once")
 
         let canonicalURL = harness.device.importsDirectory.appendingPathComponent(
             Self.fileName(tripID: tripID, date: tripInformationDate)
@@ -1286,6 +1270,48 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             from: Data(contentsOf: canonicalFinalURL)
         )
         XCTAssertEqual(committed.generatedAt, revisedTrip().generatedAt)
+    }
+
+    func test_twoCanonicalArtifactsCollapsingIntoOneScheduleFailsVerification() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CrewAccessDuplicateOwner-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let duplicateInjector = OneShotDuplicateOwnerInjector(directory: directory)
+        let harness = try makeHarness(
+            name: "duplicate-artifact-owner",
+            importsDirectory: directory,
+            importCommitVerificationFaultInjector: { try duplicateInjector.injectOnce(from: $0) }
+        )
+        let vm = harness.device.viewModel
+        vm.pendingImport = Self.pendingImport(for: originalTrip())
+
+        let firstConfirmed = await vm.confirmPendingImport()
+
+        XCTAssertFalse(firstConfirmed)
+        XCTAssertTrue(vm.crewAccessSchedules.isEmpty)
+        XCTAssertTrue(vm.crewAccessImportMessage?.contains("identity") == true)
+        let survivorsAfterRollback = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }
+        XCTAssertEqual(survivorsAfterRollback.map(\.lastPathComponent), ["duplicate-owner.json"])
+
+        vm.pendingImport = Self.pendingImport(for: originalTrip())
+        let secondConfirmed = await vm.confirmPendingImport()
+
+        XCTAssertTrue(secondConfirmed)
+        let finalCanonicalFiles = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ).filter { $0.pathExtension == "json" }
+        XCTAssertEqual(finalCanonicalFiles.count, 1)
+        let committed = try JSONDecoder().decode(
+            CrewAccessTripJSON.self,
+            from: Data(contentsOf: try XCTUnwrap(finalCanonicalFiles.first))
+        )
+        XCTAssertEqual(committed.tripId, originalTrip().tripId)
     }
 
     func test_T33_confirmSourceReadFailureReleasesProcessingStateAndAllowsSamePDFRetry() async throws {
@@ -1727,10 +1753,11 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         tripID: String,
         tripInformationDate: String,
         generatedAt: String,
-        items: [CrewAccessTripItemJSON]
+        items: [CrewAccessTripItemJSON],
+        schemaVersion: Int = 1
     ) -> CrewAccessTripJSON {
         CrewAccessTripJSON(
-            schemaVersion: 1,
+            schemaVersion: schemaVersion,
             source: "crewaccess_print_pdf",
             sourceVersion: "1",
             mappingVersion: "1",
@@ -1775,8 +1802,8 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             timeDerivation: "utc",
             aircraft: "B767",
             block: "0:00",
-            stdUtc: stdUtc,
-            staUtc: staUtc,
+            stdUtc: stdUtc ?? startUtc,
+            staUtc: staUtc ?? endUtc,
             atdUtc: atdUtc,
             ataUtc: ataUtc,
             tailNumber: nil
@@ -1810,6 +1837,49 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
             .flatMap(\.legs)
             .filter { $0.pairing == pairing }
             .sorted { $0.leg < $1.leg }
+    }
+
+    func test_schema2OnTimeFlightPreservesScheduledAndActualHistoryAfterConfirm() async throws {
+        pinRetentionSelection("ALL")
+        let payload = Self.trip(
+            tripID: "ONTIME01",
+            tripInformationDate: "2026-07-20",
+            generatedAt: "2026-07-21T01:00:00Z",
+            items: [
+                Self.item(
+                    sequence: 1, from: "ANC", to: "SDF", flight: "ON1",
+                    startUtc: "2026-07-20T12:00:00Z", endUtc: "2026-07-20T14:00:00Z",
+                    atdUtc: "2026-07-20T12:00:00Z", ataUtc: "2026-07-20T14:00:00Z"
+                ),
+                Self.item(
+                    sequence: 2, from: "SDF", to: "ANC", flight: "ON2",
+                    startUtc: "2026-07-20T16:00:00Z", endUtc: "2026-07-20T18:00:00Z",
+                    atdUtc: "2026-07-20T16:00:00Z", ataUtc: "2026-07-20T18:00:00Z"
+                )
+            ],
+            schemaVersion: 2
+        )
+        let harness = try makeHarness(name: "on-time-history")
+        let vm = harness.device.viewModel
+        vm.pendingImport = Self.pendingImport(for: payload)
+        XCTAssertTrue(try XCTUnwrap(vm.pendingImport).canConfirm)
+
+        let confirmed = await vm.confirmPendingImport(expectedReplacementIDs: [])
+
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(vm.pendingImport)
+        XCTAssertEqual(vm.crewAccessSchedules.flatMap(\.legs).count, 2)
+        let url = try XCTUnwrap(harness.device.jsonFileNames().first)
+        let persisted = try JSONDecoder().decode(
+            CrewAccessTripJSON.self,
+            from: Data(contentsOf: harness.device.importsDirectory.appendingPathComponent(url))
+        )
+        XCTAssertEqual(persisted.items.map(\.stdUtc), payload.items.map(\.stdUtc))
+        XCTAssertEqual(persisted.items.map(\.staUtc), payload.items.map(\.staUtc))
+        XCTAssertEqual(persisted.items.map(\.atdUtc), payload.items.map(\.atdUtc))
+        XCTAssertEqual(persisted.items.map(\.ataUtc), payload.items.map(\.ataUtc))
+        await vm.reconcileCrewAccessSchedulesWithImportFiles()
+        XCTAssertEqual(vm.crewAccessSchedules.flatMap(\.legs).count, 2)
     }
 
     // MARK: - Harness
@@ -2247,6 +2317,27 @@ private final class CommitVerificationFileRemover: @unchecked Sendable {
         lock.unlock()
         guard shouldRemove else { return }
         try FileManager.default.removeItem(at: url)
+    }
+}
+
+private final class OneShotDuplicateOwnerInjector: @unchecked Sendable {
+    private let lock = NSLock()
+    private let directory: URL
+    private var armed = true
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    func injectOnce(from finalURL: URL) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard armed else { return }
+        armed = false
+        try Data(contentsOf: finalURL).write(
+            to: directory.appendingPathComponent("duplicate-owner.json"),
+            options: .atomic
+        )
     }
 }
 

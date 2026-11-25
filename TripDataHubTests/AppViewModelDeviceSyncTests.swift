@@ -1402,11 +1402,16 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertTrue(browserViewModel.isImportingCrewAccessTrip)
         XCTAssertNil(appViewModel.pendingImport)
 
+        let retryCompleted = expectation(description: "Retry import completion clears browser processing flags")
+        var retryResult: CrewAccessPDFImportResult?
         browserViewModel.requestAutoPrintRetry = {
             browserViewModel.handlePDFData(
                 data,
                 sourceFileName: "trip-retry.pdf",
-                completion: { _ in }
+                completion: {
+                    retryResult = $0
+                    retryCompleted.fulfill()
+                }
             )
             return true
         }
@@ -1418,10 +1423,9 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             "the same failure decision cannot start a second concurrent retry"
         )
 
-        for _ in 0..<500 where appViewModel.pendingImport == nil {
-            await Task.yield()
-        }
+        await fulfillment(of: [retryCompleted], timeout: 2)
 
+        XCTAssertEqual(retryResult, .previewReady)
         XCTAssertEqual(service.callCount, 2)
         XCTAssertEqual(appViewModel.pendingImport?.parsedSchedule?.legs.count, 2)
         XCTAssertTrue(
@@ -2175,6 +2179,69 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         XCTAssertEqual(deleteCalls, 0)
     }
 
+    func test_InboxSuspendedJournalFailureReplaysDeferredSyncExactlyOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("InboxJournalReplay-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let journalEntered = expectation(description: "Cleanup journal insertion entered")
+        let replayEntered = expectation(description: "Deferred fetch entered after rollback")
+        let replayCompleted = expectation(description: "Deferred fetch completed")
+        let store = SuspendedFailingInboxCleanupStore(onInsert: { journalEntered.fulfill() })
+        let fileService = SuspendedReplayImportService(
+            onFetch: { replayEntered.fulfill() },
+            onFetchCompleted: { replayCompleted.fulfill() }
+        )
+        defer {
+            Task {
+                await store.failInsertion()
+                await fileService.completeFetch()
+            }
+        }
+        let deleteClient = InboxDeleteSpy(
+            digest: String(repeating: "d", count: 64),
+            outcomes: [.deleted]
+        )
+        let harness = makeInboxCommitHarness(
+            directory: directory,
+            cleanupStore: store,
+            deleteClient: deleteClient,
+            crewAccessImportCloudKitService: fileService
+        )
+        let vm = harness.viewModel
+        let preview = await vm.refreshTDHExportInbox(trigger: .debugManual)
+        XCTAssertEqual(preview, .previewReady)
+        let confirmation = Task { await vm.confirmPendingImport(expectedReplacementIDs: []) }
+        await fulfillment(of: [journalEntered], timeout: 2)
+        XCTAssertTrue(vm.isCrewAccessImportTransactionActive)
+        await vm.syncCrewAccessDeviceData(reason: "suspended journal failure")
+        await vm.syncCrewAccessDeviceData(reason: "suspended journal failure")
+        let fetchesBeforeFailure = await fileService.fetchCount()
+        XCTAssertEqual(fetchesBeforeFailure, 0)
+
+        await store.failInsertion()
+        let confirmed = await confirmation.value
+        XCTAssertFalse(confirmed)
+        await fulfillment(of: [replayEntered], timeout: 2)
+        XCTAssertFalse(vm.isCrewAccessImportTransactionActive)
+        XCTAssertNil(vm.pendingImport)
+        XCTAssertTrue(vm.crewAccessSchedules.isEmpty)
+        XCTAssertTrue(vm.schedules.isEmpty)
+        let filesAfterRollback = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }
+        XCTAssertTrue(filesAfterRollback.isEmpty)
+        let journalEntries = await store.entries()
+        let deleteCalls = await deleteClient.callCount()
+        XCTAssertTrue(journalEntries.isEmpty)
+        XCTAssertEqual(deleteCalls, 0)
+
+        await fileService.completeFetch()
+        await fulfillment(of: [replayCompleted], timeout: 2)
+        let replayCount = await fileService.fetchCount()
+        XCTAssertEqual(replayCount, 1, "Replay must not require a new explicit sync request")
+    }
+
     func test_InboxJournalIsDurableBeforeDeleteAndDeleteFailureKeepsConsumedLedger() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("InboxDeleteFailure-\(UUID().uuidString)", isDirectory: true)
@@ -2396,7 +2463,8 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
         notificationService: NextReportNotificationServiceProtocol = NoopNotificationService(),
         importCommitVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
         inboxPostVerificationFaultInjector: (@MainActor @Sendable (URL) throws -> Void)? = nil,
-        diagnostics: SyncDiagnosticsLog? = nil
+        diagnostics: SyncDiagnosticsLog? = nil,
+        crewAccessImportCloudKitService: CrewAccessImportCloudKitServicing? = nil
     ) -> InboxCommitHarness {
         let pdf = Data("%PDF-1.7\nsynthetic inbox durability\n%%EOF".utf8)
         let recordID = CKRecord.ID(
@@ -2434,6 +2502,7 @@ final class AppViewModelDeviceSyncTests: XCTestCase {
             crewAccessImportsDirectory: directory,
             tdhExportInboxCleanupStore: cleanupStore,
             tdhExportInboxDeleteClient: deleteClient,
+            crewAccessImportCloudKitService: crewAccessImportCloudKitService,
             syncStateDefaults: syncStateDefaults,
             cacheService: cacheService,
             notificationService: notificationService,
@@ -3415,6 +3484,76 @@ private actor FailingInboxCleanupStore: TDHExportInboxCleanupStoring {
         throw InboxCommitInjectedError.journalWrite
     }
     func remove(_ entry: TDHExportInboxCleanupEntry) {}
+}
+
+private actor SuspendedFailingInboxCleanupStore: TDHExportInboxCleanupStoring {
+    private let onInsert: @Sendable () -> Void
+    private var insertion: CheckedContinuation<Void, Never>?
+    private var failureRequested = false
+
+    init(onInsert: @escaping @Sendable () -> Void) {
+        self.onInsert = onInsert
+    }
+
+    func entries() -> [TDHExportInboxCleanupEntry] { [] }
+    func insert(_ entry: TDHExportInboxCleanupEntry) async throws {
+        await withCheckedContinuation { continuation in
+            if failureRequested {
+                continuation.resume()
+            } else {
+                insertion = continuation
+            }
+            onInsert()
+        }
+        throw InboxCommitInjectedError.journalWrite
+    }
+    func remove(_ entry: TDHExportInboxCleanupEntry) {}
+    func failInsertion() {
+        failureRequested = true
+        insertion?.resume()
+        insertion = nil
+    }
+}
+
+private actor SuspendedReplayImportService: CrewAccessImportCloudKitServicing {
+    private let onFetch: @Sendable () -> Void
+    private let onFetchCompleted: @Sendable () -> Void
+    private var fetches = 0
+    private var fetch: CheckedContinuation<Void, Never>?
+    private var fetchReleased = false
+
+    init(
+        onFetch: @escaping @Sendable () -> Void,
+        onFetchCompleted: @escaping @Sendable () -> Void
+    ) {
+        self.onFetch = onFetch
+        self.onFetchCompleted = onFetchCompleted
+    }
+
+    func uploadImportFile(
+        gemsID: String, fileName: String, jsonData: Data,
+        tripInformationDate: String?, firstDepartureUTC: String?
+    ) {}
+    func tombstoneImportFile(gemsID: String, fileName: String) {}
+    func fetchImportFiles(gemsID: String) async -> [CrewAccessImportCloudKitRecord] {
+        fetches += 1
+        await withCheckedContinuation { continuation in
+            if fetchReleased {
+                continuation.resume()
+            } else {
+                fetch = continuation
+            }
+            onFetch()
+        }
+        onFetchCompleted()
+        return []
+    }
+    func fetchCount() -> Int { fetches }
+    func completeFetch() {
+        fetchReleased = true
+        fetch?.resume()
+        fetch = nil
+    }
 }
 
 private final class InboxCleanupEventRecorder: @unchecked Sendable {

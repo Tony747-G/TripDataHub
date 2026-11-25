@@ -140,7 +140,6 @@ public enum CrewAccessCanonicalizer {
             return try mergeCrewAccessLegHistory(
                 incoming: item,
                 existing: existing.items[matchedIndex],
-                existingSchemaVersion: existing.schemaVersion,
                 incomingPDFCreatedUTC: incomingPDFCreatedUTC
             )
         }
@@ -243,11 +242,14 @@ public enum CrewAccessCanonicalizer {
     private nonisolated static func mergeCrewAccessLegHistory(
         incoming: CrewAccessTripItemJSON,
         existing: CrewAccessTripItemJSON,
-        existingSchemaVersion: Int,
         incomingPDFCreatedUTC: Date?
     ) throws -> CrewAccessTripItemJSON {
-        let legacyScheduledDeparture = existingSchemaVersion < 2 ? (existing.stdUtc ?? existing.startUtc) : existing.stdUtc
-        let legacyScheduledArrival = existingSchemaVersion < 2 ? (existing.staUtc ?? existing.endUtc) : existing.staUtc
+        // Schema-v1 `startUtc` / `endUtc` are operational values and may already contain Actuals.
+        // They are never promoted into the scheduled history block. A v1 payload may contribute an
+        // explicitly stored Scheduled value, but absence stays absence so destructive identity can
+        // fail closed instead of accepting an Actual that merely occupies an operational field.
+        let legacyScheduledDeparture = existing.stdUtc ?? existing.originalStdUtc
+        let legacyScheduledArrival = existing.staUtc ?? existing.originalStaUtc
         let scheduledDeparture = incoming.stdUtc ?? legacyScheduledDeparture
         let scheduledArrival = incoming.staUtc ?? legacyScheduledArrival
         let incomingHasActualDeparture = incoming.atdUtc != nil

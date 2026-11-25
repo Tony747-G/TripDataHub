@@ -52,3 +52,25 @@ enum PendingImportSource: String {
     case crewAccessPDF = "crewaccess-pdf"
     case tdhExportInbox = "tdh-export-inbox"
 }
+
+extension CrewAccessTripJSON {
+    func replacingSource(with source: String) -> CrewAccessTripJSON {
+        CrewAccessTripJSON(
+            schemaVersion: schemaVersion,
+            source: source,
+            sourceVersion: sourceVersion,
+            mappingVersion: mappingVersion,
+            generatedAt: generatedAt,
+            pdfCreatedUtc: pdfCreatedUtc,
+            tripId: tripId,
+            tripInformationDate: tripInformationDate,
+            creditTime: creditTime,
+            tripDays: tripDays,
+            tafb: tafb,
+            dutyTotals: dutyTotals,
+            hotelDetails: hotelDetails,
+            crew: crew,
+            items: items
+        )
+    }
+}

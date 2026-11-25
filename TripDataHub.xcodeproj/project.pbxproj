@@ -77,8 +77,11 @@
 		9D0A859BE373BD64930F62E3 /* ProfileCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E95348863D32C465BA74266C /* ProfileCard.swift */; };
 		9D9D1ED78A86A240050626A9 /* TripDataShareActionExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6DB6247591FD18389FEA8F71 /* TripDataShareActionExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		9E66E6026C7410D24E367933 /* TDHExportInboxCloudKitServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D5DEF9251835CC65A77F646 /* TDHExportInboxCloudKitServiceTests.swift */; };
+		B6F100000000000000000005 /* TDHExportInboxCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6F100000000000000000006 /* TDHExportInboxCleanupTests.swift */; };
 		A1D82A544C65FC9E6F2AB004 /* OpenTimeSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD991C2C233AF5AEE5AB9A42 /* OpenTimeSupport.swift */; };
 		A5F2186CDBF299BECCD351AE /* TDHExportInboxCloudKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBBFB8D38C686E9E3444EA57 /* TDHExportInboxCloudKitService.swift */; };
+		B6F100000000000000000001 /* TDHExportInboxCleanupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6F100000000000000000003 /* TDHExportInboxCleanupStore.swift */; };
+		B6F100000000000000000002 /* TDHExportInboxDeleteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6F100000000000000000004 /* TDHExportInboxDeleteClient.swift */; };
 		A77C14C3F302B68419884766 /* ProfileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF8832C44179DC33693CE0E /* ProfileModels.swift */; };
 		A85729274D2C798221687F76 /* ProfileCloudKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 883A25978F83383E8BB363A0 /* ProfileCloudKitService.swift */; };
 		AA3053B31E4AA910EDE9099F /* FlightOperationalState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367049451DCFD54BDE387B26 /* FlightOperationalState.swift */; };
@@ -256,6 +259,7 @@
 		9CB4D97AB3709D6CD123B043 /* CrewAccessInProgressTripReimportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewAccessInProgressTripReimportTests.swift; sourceTree = "<group>"; };
 		9FF7CB3CBD912159638B5C95 /* FriendScheduleStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendScheduleStatusTests.swift; sourceTree = "<group>"; };
 		A1682DE701661661F9C87C7D /* TripScheduleSnapshotEncoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripScheduleSnapshotEncoderTests.swift; sourceTree = "<group>"; };
+		B6F100000000000000000006 /* TDHExportInboxCleanupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxCleanupTests.swift; sourceTree = "<group>"; };
 		A29DAE34FE231561964648C1 /* TripScheduleSnapshotEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripScheduleSnapshotEncoder.swift; sourceTree = "<group>"; };
 		A3333297AB2139014598E2FD /* AppViewModelLogTenExportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModelLogTenExportTests.swift; sourceTree = "<group>"; };
 		A6525000DBE9BF9003668EC3 /* CrewAccessParserRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewAccessParserRegressionTests.swift; sourceTree = "<group>"; };
@@ -274,6 +278,8 @@
 		C871AF9A775473A14C814EE6 /* BidPeriodScheduleExportServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BidPeriodScheduleExportServiceTests.swift; sourceTree = "<group>"; };
 		CA43A088DA6CC56787500853 /* iPadWorkspaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPadWorkspaceModels.swift; sourceTree = "<group>"; };
 		CBBFB8D38C686E9E3444EA57 /* TDHExportInboxCloudKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxCloudKitService.swift; sourceTree = "<group>"; };
+		B6F100000000000000000003 /* TDHExportInboxCleanupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxCleanupStore.swift; sourceTree = "<group>"; };
+		B6F100000000000000000004 /* TDHExportInboxDeleteClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDHExportInboxDeleteClient.swift; sourceTree = "<group>"; };
 		CC2084526B8C403A2D265F80 /* ExpandableFloatingMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandableFloatingMenu.swift; sourceTree = "<group>"; };
 		CD991C2C233AF5AEE5AB9A42 /* OpenTimeSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenTimeSupport.swift; sourceTree = "<group>"; };
 		D1A53834B9B503F29F362404 /* TimelineSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineSupport.swift; sourceTree = "<group>"; };
@@ -441,6 +447,8 @@
 				27A6DE05081EABB2B72DF802 /* SyncDiagnosticsLog.swift */,
 				E02028F552C03D4BAA0288A5 /* TDHExportInboxCloudKitDatabase.swift */,
 				CBBFB8D38C686E9E3444EA57 /* TDHExportInboxCloudKitService.swift */,
+				B6F100000000000000000003 /* TDHExportInboxCleanupStore.swift */,
+				B6F100000000000000000004 /* TDHExportInboxDeleteClient.swift */,
 				12B10E6D6B9A848C06EF46C7 /* TDHExportInboxValidator.swift */,
 				42BF7C6110CAC60779B38CC7 /* TripBoardAuthService.swift */,
 				3A4FD2E096CBF54B7899BF9A /* TripBoardSyncService.swift */,
@@ -497,6 +505,7 @@
 				2DC289F484BCC26A5FB3F491 /* ProfileSyncTests.swift */,
 				1D5DEF9251835CC65A77F646 /* TDHExportInboxCloudKitServiceTests.swift */,
 				068357278E2496A42E94EEB8 /* TDHExportInboxValidatorTests.swift */,
+				B6F100000000000000000006 /* TDHExportInboxCleanupTests.swift */,
 				2AFBDD6FF3680C18CF5E78E3 /* TimelineFlightVisualStateTests.swift */,
 				10B50A4E5115BBBBEFE5B8D8 /* TripJSONExportServiceTests.swift */,
 				A1682DE701661661F9C87C7D /* TripScheduleSnapshotEncoderTests.swift */,
@@ -766,6 +775,7 @@
 				E523CAFDE61554494FEF76A0 /* ProfileSyncTests.swift in Sources */,
 				9E66E6026C7410D24E367933 /* TDHExportInboxCloudKitServiceTests.swift in Sources */,
 				942D97EE018216611A377804 /* TDHExportInboxValidatorTests.swift in Sources */,
+				B6F100000000000000000005 /* TDHExportInboxCleanupTests.swift in Sources */,
 				988E0257C627515581F487BB /* TimelineFlightVisualStateTests.swift in Sources */,
 				CEDCA270F7DC7D9A4FBA10CF /* TripJSONExportServiceTests.swift in Sources */,
 				560C6AC50CBE2C357746B607 /* TripScheduleSnapshotEncoderTests.swift in Sources */,
@@ -853,6 +863,8 @@
 				5A70473A2E93DD31CC462B37 /* SyncDiagnosticsView.swift in Sources */,
 				E1E1642F21D5E34EE5F9CE5D /* TDHExportInboxCloudKitDatabase.swift in Sources */,
 				A5F2186CDBF299BECCD351AE /* TDHExportInboxCloudKitService.swift in Sources */,
+				B6F100000000000000000001 /* TDHExportInboxCleanupStore.swift in Sources */,
+				B6F100000000000000000002 /* TDHExportInboxDeleteClient.swift in Sources */,
 				CC6CAD92C354084354DDD912 /* TDHExportInboxValidator.swift in Sources */,
 				719410C44B68713EC3242D79 /* TimelineRowViews.swift in Sources */,
 				95B113CB364AA3060CA5D213 /* TimelineSupport.swift in Sources */,

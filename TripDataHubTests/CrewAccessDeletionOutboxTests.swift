@@ -221,10 +221,10 @@ final class CrewAccessDeletionOutboxTests: XCTestCase {
         // Explicit re-import before any observing sync, then the new generation appears remotely.
         let reimported = tripPayload(tripID: "A700004", generatedAt: "2026-07-01T18:00:00Z")
         // Same entry point confirmPendingImport uses.
-        let reimportedKey = try XCTUnwrap(deviceA.viewModel.crewAccessTripKey(
-            tripID: "A700004",
-            tripInformationDate: reimported.tripInformationDate
-        ))
+        let reimportedKey = try AppViewModel.strictScheduledCrewAccessTripKey(
+            payload: reimported,
+            domicile: "ANC"
+        )
         deviceA.viewModel.recordExplicitCrewAccessReimport(tripKeys: [reimportedKey])
         await cloud.resurrect(fileName: "2026-07-01_A700004.json", payload: reimported)
         try await deviceA.write(payload: reimported, fileName: "2026-07-01_A700004.json")
@@ -466,8 +466,8 @@ final class CrewAccessDeletionOutboxTests: XCTestCase {
                     timeDerivation: "utc",
                     aircraft: "B767",
                     block: "4:00",
-                    stdUtc: nil,
-                    staUtc: nil,
+                    stdUtc: "2026-07-01T06:00:00Z",
+                    staUtc: "2026-07-01T10:00:00Z",
                     atdUtc: nil,
                     ataUtc: nil,
                     tailNumber: nil

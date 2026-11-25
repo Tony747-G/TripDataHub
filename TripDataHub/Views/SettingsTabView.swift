@@ -87,6 +87,15 @@ struct SettingsTabView: View {
                 }
                 .disabled(viewModel.isRefreshingTDHExportInbox)
 
+                Button {
+                    Task {
+                        await viewModel.retryTDHExportInboxCleanup()
+                    }
+                } label: {
+                    Label("Retry Inbox Cleanup", systemImage: "arrow.clockwise")
+                }
+                .disabled(viewModel.isRefreshingTDHExportInbox)
+
                 if let message = viewModel.tdhExportInboxRefreshMessage {
                     Text(message)
                         .font(.footnote)

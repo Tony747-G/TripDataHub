@@ -106,3 +106,17 @@ Container: `iCloud.com.sfune.TimelineSchedule`. All record types use the **Publi
 - **Setting a field to `nil` during initial schema creation prevents auto-schema** — CloudKit cannot infer the field type from `nil`. Omit the assignment instead.
 - **Public DB record IDs are global** — make sure `recordName` is collision-free across users. The convention here is to embed `normalizedGEMSID` in every record name.
 - **The dashboard caches schema** — after a new record type is created via app save, refresh the browser before checking Schema → Record Types.
+
+## TDH Export Inbox M2B Consume-After-Commit
+
+An inbox PDF remains in its private custom zone through Preview and user confirmation. Before verification, the transaction may only write/stash rollback-safe canonical files and rebuild in-memory state. Retention deletion, LogTen/defaults/cache persistence, notifications, replacement/widget invalidation, public-sync work, outbox/fingerprint persistence, and ledger consumption occur only after verification and committed cleanup-journal insertion succeed. The journal contains only the exact record name, zone name, and full SHA-256 CloudKit-account digest. Only then are rollback backups finalized and the exact private record deleted. Journal-write failure rolls back the canonical import; delete failure retains the journal and never rolls the import back.
+
+Before every inbox scan, committed entries are attempted once. Refresh and manual Retry Cleanup join one single-flight flush, so a record has at most one exact-delete attempt in flight; journal insertion waits out an older flush before inserting the new committed entry. `unknownItem`, `zoneNotFound`, and `userDeletedZone` are terminal cleanup outcomes; other outcomes retain the entry and block opening another inbox record. Zone-gone diagnostics contain only the first eight characters of the stored digest. The DEBUG “Retry Inbox Cleanup” action flushes only and never scans.
+
+Canonical inbox JSON has the exact provenance marker `source == "tdh-export-inbox"`. While any canonical artifact has that marker—or provenance is indeterminate—public schedule aggregates and tombstones are suppressed, and exact inbox artifacts are not published as `TDHCrewAccessImportFile`. No filtered partial aggregate is published. Removing the last inbox-derived canonical artifact clears this derived predicate; there is no persisted global latch.
+
+All newly-created public deletion/outbox entries use the same verified-domicile, Scheduled-only trip key as canonical verification. A narrow read bridge may interpret a `tripInformationDate` key only when that exact key already exists in the durable legacy outbox; no new operation writes or authorizes deletion with the legacy identity.
+
+Container identity stays a compile-time constant while one inbox container exists. Multiple containers/environments require a journal-schema revision before rollout.
+
+M2A operator evidence empirically proves per-user custom-zone provisioning, explicit `ZONE_NOT_FOUND` creation recovery, a real retained CREATE, and consumer visibility. Live proof remains outstanding for duplicate deterministic-name CREATE → EXISTS, consumer `unknownItem`, consumer zone-gone behavior, and `userDeletedZone` recovery. The later live-gate provenance self-clear step consumes/removes its imported local test trip, so use a disposable fixture or plan to re-import it.

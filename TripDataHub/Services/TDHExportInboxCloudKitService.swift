@@ -82,6 +82,7 @@ enum TDHExportInboxRefreshOutcome: Equatable, Sendable {
     case parserIncomplete
     case parserRejected
     case previewReady
+    case cleanupPending
 }
 
 enum TDHExportInboxCloudKitFailureKind: Equatable, Sendable {
@@ -195,7 +196,7 @@ actor TDHExportInboxCloudKitService {
     static let discoveryResultsLimit = 200
 
     typealias PreviewIsBusy = @MainActor @Sendable () -> Bool
-    typealias ImportPayload = @MainActor @Sendable (Data) async -> CrewAccessPDFImportResult
+    typealias ImportPayload = @MainActor @Sendable (Data, CKRecord.ID) async -> CrewAccessPDFImportResult
 
     private let isFeatureEnabled: @Sendable () -> Bool
     private let now: @Sendable () -> Date
@@ -461,7 +462,7 @@ actor TDHExportInboxCloudKitService {
             return .validationFailure(.transferIntegrityFailure)
         }
 
-        switch await importPayload(validatedPayload.data) {
+        switch await importPayload(validatedPayload.data, candidate.recordID) {
         case .previewReady:
             return .previewReady
         case .incompleteTrip:
@@ -600,7 +601,8 @@ actor TDHExportInboxCloudKitService {
              .ledgerSuppressed,
              .parserIncomplete,
              .parserRejected,
-             .previewReady:
+             .previewReady,
+             .cleanupPending:
             true
         }
     }
