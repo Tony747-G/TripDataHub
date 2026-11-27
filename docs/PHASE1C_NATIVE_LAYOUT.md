@@ -1,8 +1,11 @@
 > Follow-up 2 caches generated Calendar sections and prepared week spans at the existing
 > layout-cache invalidation boundary. The physical follow-up expands Duo inner Calendar to
 > BP −3…+2; ordinary iPad keeps −1…+2 and compact phone keeps −2…+2. Native
-> vertical action rails have an opaque black base and dark toolbar color scheme; foreground
+> vertical action rails have an opaque black base in Dark Mode and the inner-portrait
+> secondary-system background in Light Mode, with a matching toolbar color scheme; foreground
 > content drawing is clipped to its existing bounds so row backgrounds cannot bleed into the rail.
+> The DEBUG-only `UITEST_APP_STORE_SCREENSHOTS` flag, together with
+> `UITEST_NATIVE_LAYOUT_QA`, hides derived company bid/payday markers for screenshot fixtures only.
 >
 > Physical Duo follow-up: the accepted Phase 1 results below remain historical evidence. The
 > authorized targeted refinement uses a native vertical action toolbar where supported and a

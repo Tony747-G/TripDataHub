@@ -1223,6 +1223,9 @@ private enum IPadCalendarPersonalWarningState: Equatable {
 
 private enum IPadCalendarCycleData {
     static func financialIndicator(for dateKey: String) -> IPadCalendarFinancialIndicator? {
+#if DEBUG
+        if NativeLayoutUITestFixture.hidesCompanyCalendarEvents { return nil }
+#endif
         guard let event = BidPeriodCalendarEventService.financialEvents(on: dateKey).first else {
             return nil
         }
@@ -1237,7 +1240,10 @@ private enum IPadCalendarCycleData {
     }
 
     static func bidEventChips(for dateKey: String, qualification: PilotQualification) -> [IPadCalendarEventChip] {
-        BidPeriodCalendarEventService.bidEvents(on: dateKey, qualification: qualification).map { event in
+#if DEBUG
+        if NativeLayoutUITestFixture.hidesCompanyCalendarEvents { return [] }
+#endif
+        return BidPeriodCalendarEventService.bidEvents(on: dateKey, qualification: qualification).map { event in
             IPadCalendarEventChip(
                 id: event.id,
                 title: event.title,

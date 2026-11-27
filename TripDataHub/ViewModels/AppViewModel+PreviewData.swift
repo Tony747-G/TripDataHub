@@ -665,6 +665,9 @@ private struct LocalUITestInboxDeleteClient: TDHExportInboxDeleting {
 /// Fixed, synthetic source data shared by both sides of the native-layout comparison.
 enum NativeLayoutUITestFixture {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("UITEST_NATIVE_LAYOUT_QA") }
+    static var hidesCompanyCalendarEvents: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("UITEST_APP_STORE_SCREENSHOTS")
+    }
     static var editableDraftsEnabled: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("UITEST_LAYOUT_EDITABLE_DRAFTS") }
     static var isDark: Bool { ProcessInfo.processInfo.arguments.contains("UITEST_LAYOUT_DARK") }
     static var screen: String {

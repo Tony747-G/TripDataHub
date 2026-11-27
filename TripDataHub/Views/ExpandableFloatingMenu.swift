@@ -108,10 +108,15 @@ struct PhoneActionNavigation: ViewModifier {
 @available(iOS 27.1, *)
 private struct PhoneActionNavigationContent<Content: View>: View {
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var isExpanded: Bool
     let items: [ExpandableFloatingMenuItem]
     let expandedRoster: Bool
     let content: Content
+
+    private var railBackground: Color {
+        colorScheme == .dark ? .black : Color(.secondarySystemBackground)
+    }
 
     var body: some View {
         content
@@ -119,7 +124,7 @@ private struct PhoneActionNavigationContent<Content: View>: View {
             // when their foreground already respects the safe area.
             .clipped()
             .background {
-                (verticalEdge != nil ? Color.black : Color(
+                (verticalEdge != nil ? railBackground : Color(
                     expandedRoster ? .secondarySystemBackground : .systemBackground
                 )).ignoresSafeArea()
             }
@@ -153,8 +158,8 @@ private struct PhoneActionNavigationContent<Content: View>: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(verticalEdge == nil ? .hidden : .visible, for: .navigationBar)
-            .toolbarBackground(Color.black, for: .bottomBar)
-            .toolbarColorScheme(.dark, for: .bottomBar)
+            .toolbarBackground(railBackground, for: .bottomBar)
+            .toolbarColorScheme(colorScheme, for: .bottomBar)
             .toolbarBackgroundVisibility(verticalEdge == nil ? .automatic : .visible, for: .bottomBar)
             .toolbar {
                 if verticalEdge != nil {
