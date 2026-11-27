@@ -38,9 +38,30 @@ enum CrewAccessScheduleIdentity {
     }
 
     nonisolated static func scheduledSignature(_ schedule: PayPeriodSchedule) -> String? {
-        let pairings = Set(schedule.legs.map { normalized($0.pairing) })
-        guard pairings.count == 1, let pairing = pairings.first,
-              let reference = scheduledReference(in: schedule.legs) else { return nil }
+        scheduledSignature(legs: schedule.legs)
+    }
+
+    nonisolated static func scheduledSignature(legs: [TripLeg]) -> String? {
+        let pairings = Set(legs.map { normalized($0.pairing) })
+        guard pairings.count == 1, let pairing = pairings.first else { return nil }
+        return scheduledSignature(
+            tripID: pairing,
+            departures: legs.compactMap {
+                $0.stdUTC.flatMap(LegConnectionTextBuilder.parseUTC)
+                    ?? $0.originalSTDUTC.flatMap(LegConnectionTextBuilder.parseUTC)
+            },
+            arrivals: legs.compactMap {
+                $0.staUTC.flatMap(LegConnectionTextBuilder.parseUTC)
+                    ?? $0.originalSTAUTC.flatMap(LegConnectionTextBuilder.parseUTC)
+            }
+        )
+    }
+
+    /// A read-only source context, independent of domicile. It matches metadata to the exact
+    /// Scheduled observation; it is not a replacement for canonical BP/deletion identity.
+    nonisolated static func scheduledSignature(tripID: String, departures: [Date], arrivals: [Date]) -> String? {
+        let pairing = normalized(tripID)
+        guard !pairing.isEmpty, let reference = departures.min() ?? arrivals.max() else { return nil }
         return "\(pairing)|\(reference.timeIntervalSince1970)"
     }
 

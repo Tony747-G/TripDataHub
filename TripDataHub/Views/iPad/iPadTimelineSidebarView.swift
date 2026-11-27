@@ -9,8 +9,9 @@ struct IPadTimelineSidebarView: View {
     /// Used by the calendar's trip popup.
     var focusedTripID: String? = nil
     @Environment(\.colorScheme) private var colorScheme
-    @State private var tripDataByTripID: [String: CrewAccessTripSummary] = [:]
-    @State private var deleteTripConfirmPairing: String? = nil
+    @State private var tripSummaryLoadID = UUID()
+    @State private var tripSummaries: CrewAccessTripSummaryStore.LoadResult = .empty
+    @State private var tripPendingDeletion: TimelineTripActionSelection?
     @State private var friendScheduleMatches: FriendScheduleMatches = .empty
     @State private var friendMatchAlert: FriendMatchPresentation? = nil
     @State private var selectedManualOperationalEvent: ManualOperationalEvent?
@@ -18,7 +19,7 @@ struct IPadTimelineSidebarView: View {
     // Cached per-schedule-update data — computed once in refreshLegData(), not on every body eval.
     @State private var legData = TimelineLegData(schedules: [])
     @State private var cachedTripStartLegIDs: Set<UUID> = []
-    @State private var tripDataKeyByLegID: [UUID: String] = [:]
+    @State private var tripContextByLegID: [UUID: String] = [:]
     @State private var firstRowIDByTripID: [String: String] = [:]
     @State private var firstTripSummaryIDByTripID: [String: String] = [:]
 
@@ -108,7 +109,7 @@ struct IPadTimelineSidebarView: View {
                                         let rowID = "\(tripID)|\(leg.leg)|\(leg.id.uuidString)"
                                         let isSelected = focusedTripID == nil && selectedTripID == tripID
 
-                                        let isHighlighted = deleteTripConfirmPairing == leg.pairing
+                                        let isHighlighted = tripPendingDeletion?.matches(leg, in: sidebarSchedules) == true
                                         let flightMatches = friendScheduleMatches.flightMatchesByLegID[leg.id] ?? []
                                         let hasFlightMatch = !flightMatches.isEmpty
                                         if cachedTripStartLegIDs.contains(leg.id) {
@@ -123,7 +124,7 @@ struct IPadTimelineSidebarView: View {
                                                 .simultaneousGesture(
                                                     LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                                                         guard focusedTripID == nil else { return }
-                                                        deleteTripConfirmPairing = leg.pairing
+                                                        tripPendingDeletion = TimelineTripActionSelection(leg: leg, schedules: sidebarSchedules)
                                                     }
                                                 )
                                         }
@@ -165,15 +166,14 @@ struct IPadTimelineSidebarView: View {
                                             .simultaneousGesture(
                                                 LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                                                     guard focusedTripID == nil else { return }
-                                                    deleteTripConfirmPairing = leg.pairing
+                                                    tripPendingDeletion = TimelineTripActionSelection(leg: leg, schedules: sidebarSchedules)
                                                 }
                                             )
 
                                             if shouldShowLayover(leg: leg) {
                                                 let station = leg.layoverStation ?? leg.arrAirport
                                                 let hotel = leg.layoverHotelName
-                                                    ?? tripDataByTripID[tripDataKeyByLegID[leg.id] ?? Self.fileKey(for: leg)]?.hotelByStation[CrewAccessTripSummaryStore.stationKey(station)]
-                                                    ?? tripDataByTripID[leg.pairing]?.hotelByStation[CrewAccessTripSummaryStore.stationKey(station)]
+                                                    ?? tripSummaries.summary(for: leg, contextKey: tripContextByLegID[leg.id])?.hotelByStation[CrewAccessTripSummaryStore.stationKey(station)]
                                                     ?? ""
                                                 let restOverlaps = friendScheduleMatches.restOverlapsByArrivalLegID[leg.id] ?? []
                                                 let hasRestOverlap = !restOverlaps.isEmpty
@@ -213,7 +213,7 @@ struct IPadTimelineSidebarView: View {
                                                 .simultaneousGesture(
                                                     LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                                                         guard focusedTripID == nil else { return }
-                                                        deleteTripConfirmPairing = leg.pairing
+                                                        tripPendingDeletion = TimelineTripActionSelection(leg: leg, schedules: sidebarSchedules)
                                                     }
                                                 )
                                             }
@@ -356,26 +356,25 @@ struct IPadTimelineSidebarView: View {
             FriendMatchPresentationView(presentation: presentation)
         }
         .confirmationDialog(
-            deleteTripConfirmPairing.map { "Delete Trip \($0)?" } ?? "Delete Trip?",
+            tripPendingDeletion.map { "Delete Trip \($0.pairing)?" } ?? "Delete Trip?",
             isPresented: Binding(
-                get: { deleteTripConfirmPairing != nil },
-                set: { if !$0 { deleteTripConfirmPairing = nil } }
+                get: { tripPendingDeletion != nil },
+                set: { if !$0 { tripPendingDeletion = nil } }
             ),
             titleVisibility: .visible
         ) {
             Button("Delete Trip", role: .destructive) {
-                if let pairing = deleteTripConfirmPairing {
-                    let ids = Set(
-                        viewModel.crewAccessSchedules
-                            .filter { $0.legs.contains { $0.pairing == pairing } }
-                            .map(\.id)
-                    )
-                    Task { await viewModel.deleteCrewAccessTrips(ids: ids) }
+                guard let selection = tripPendingDeletion else { return }
+                tripPendingDeletion = nil
+                Task { @MainActor in
+                    let ids = selection.resolvedIDs(in: viewModel.crewAccessSchedules)
+                    guard !ids.isEmpty else { return }
+                    await viewModel.deleteCrewAccessTrips(ids: ids)
                 }
-                deleteTripConfirmPairing = nil
             }
+
             Button("Cancel", role: .cancel) {
-                deleteTripConfirmPairing = nil
+                tripPendingDeletion = nil
             }
         } message: {
             Text("This will remove the trip from Timeline and synced devices.")
@@ -478,13 +477,12 @@ struct IPadTimelineSidebarView: View {
     // MARK: Trip summary card
 
     /// Compact `Trip Id: ... / Credit: ...` row shown above each trip's first leg.
-    /// Keyed by `{depLocalDate}_{pairing}` (payPeriod granularity) so that the
-    /// same pairing in different pay periods resolves to the correct credit value.
+    /// Scheduled context keeps repeated pairings separate without inferring a filename.
     @ViewBuilder
     private func tripSummaryCard(for startLeg: TripLeg, isPast: Bool, isHighlighted: Bool = false) -> some View {
-        let summary = tripDataByTripID[Self.fileKey(for: startLeg)]
+        let summary = tripSummaries.summary(for: startLeg, contextKey: tripContextByLegID[startLeg.id])
         let creditText = Self.formattedDurationLabel(
-            summary?.creditTime ?? fallbackCreditHHMM(forPayPeriod: startLeg.payPeriod, pairing: startLeg.pairing)
+            summary?.creditTime ?? TimelineTripPresentationSupport.blockCreditHHMM(startingAt: startLeg, in: legData.allLegs)
         ) ?? "--"
         let textColor: Color = isPast ? .gray : dateHeaderTextColor
         HStack(spacing: 8) {
@@ -509,34 +507,6 @@ struct IPadTimelineSidebarView: View {
                 if isHighlighted { Color.red.opacity(0.18) }
             }
         }
-    }
-
-    private func fallbackCreditHHMM(forPayPeriod payPeriod: String, pairing: String) -> String? {
-        let totalMinutes = legData.allLegs
-            .filter { $0.pairing == pairing && $0.payPeriod == payPeriod }
-            .reduce(0) { partial, leg in partial + Self.parseDurationMinutes(leg.block) }
-        guard totalMinutes > 0 else { return nil }
-        return "\(totalMinutes / 60):\(String(format: "%02d", totalMinutes % 60))"
-    }
-
-    /// Lookup key matching the file format `{depLocalDate}_{pairing}` (upper-cased).
-    /// Aligns tripDataByTripID lookups with the payPeriod|pairing granularity of
-    /// the calendar selection key.
-    /// Returns the tripDataByTripID lookup key for a given leg.
-    private static func fileKey(for leg: TripLeg) -> String {
-        let datePrefix = String(leg.depLocal.prefix(10))
-        return "\(datePrefix)_\(leg.pairing)".uppercased()
-    }
-
-    private static func parseDurationMinutes(_ text: String) -> Int {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = trimmed.split(separator: ":")
-        guard parts.count == 2,
-              let hh = Int(parts[0]),
-              let mm = Int(parts[1]),
-              hh >= 0,
-              (0...59).contains(mm) else { return 0 }
-        return hh * 60 + mm
     }
 
     private static func formattedDurationLabel(_ hhmm: String?) -> String? {
@@ -740,19 +710,7 @@ struct IPadTimelineSidebarView: View {
         )
         legData = data
 
-        // Pre-compute first leg of each trip (allLegs is already sorted by depLocal).
-        var firstLegByTripKey: [String: TripLeg] = [:]
-        for leg in data.allLegs {
-            let key = "\(leg.payPeriod)|\(leg.pairing)"
-            if firstLegByTripKey[key] == nil { firstLegByTripKey[key] = leg }
-        }
-
-        // Map every leg to its trip's fileKey (for hotel lookup without per-row O(n) search).
-        tripDataKeyByLegID = data.allLegs.reduce(into: [:]) { map, leg in
-            let key = "\(leg.payPeriod)|\(leg.pairing)"
-            map[leg.id] = firstLegByTripKey[key].map { Self.fileKey(for: $0) }
-                ?? Self.fileKey(for: leg)
-        }
+        tripContextByLegID = CrewAccessTripSummaryStore.contextsByLegID(in: data.allLegs)
 
         // Trip summary must be attached to the actual first chronological leg.
         // Rendering it at the section level moves a late-starting trip above
@@ -780,12 +738,14 @@ struct IPadTimelineSidebarView: View {
     }
 
     private func refreshTripDataCards() {
+        let loadID = UUID()
+        tripSummaryLoadID = loadID
+        let directory = viewModel.crewAccessImportSourceDirectory
         Task.detached(priority: .utility) {
-            let result = CrewAccessTripSummaryStore.load()
+            let result = directory.map { CrewAccessTripSummaryStore.load(directory: $0) } ?? .empty
             await MainActor.run {
-                tripDataByTripID = result.byFileKey.merging(result.byTripID) { fileKeyValue, _ in
-                    fileKeyValue
-                }
+                guard tripSummaryLoadID == loadID else { return }
+                tripSummaries = result
             }
         }
     }

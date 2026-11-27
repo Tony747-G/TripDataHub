@@ -624,6 +624,7 @@ final class AppViewModel: ObservableObject {
     /// Where this device keeps its CrewAccess import JSON. Injectable so a test can stand up two
     /// AppViewModels with genuinely separate local file state; production uses the shared default.
     private let crewAccessImportsDirectory: URL?
+    var crewAccessImportSourceDirectory: URL? { crewAccessImportsDirectory }
 
     /// "Now" for the CrewAccess retention window. Injectable so a test can pin which Bid Periods
     /// are retained instead of depending on the machine date and on where today happens to fall in

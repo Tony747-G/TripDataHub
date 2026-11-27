@@ -1674,7 +1674,11 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         await harness.settle()
         XCTAssertEqual(try Data(contentsOf: otherURL), otherBytes)
         XCTAssertEqual(Set(vm.crewAccessSchedules.flatMap(\.legs).map(\.flight)), ["REV1", "REV2", "NEW1", "NEW2"])
-        await vm.deleteCrewAccessTrips(ids: ["CA:2604:A70001"])
+        let clickedLeg = try XCTUnwrap(vm.crewAccessSchedules.first { $0.id == "CA:2604:A70001" }?.legs.first)
+        let selection = try XCTUnwrap(TimelineTripActionSelection(leg: clickedLeg, schedules: vm.crewAccessSchedules))
+        let selectedIDs = selection.resolvedIDs(in: vm.crewAccessSchedules)
+        XCTAssertEqual(selectedIDs, ["CA:2604:A70001"])
+        await vm.deleteCrewAccessTrips(ids: selectedIDs)
         XCTAssertEqual(harness.device.jsonFileNames(), ["2026-07-20_A70001.json"])
         XCTAssertEqual(try Data(contentsOf: otherURL), otherBytes)
         XCTAssertEqual(vm.crewAccessSchedules.map(\.id), ["CA:2605:A70001"])
@@ -1784,6 +1788,137 @@ final class CrewAccessInProgressTripReimportTests: XCTestCase {
         let before = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy[0])) as? [String: Any])
         let after = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(vm.crewAccessSchedules[0])) as? [String: Any])
         XCTAssertEqual(Set(before.keys), Set(after.keys), "Existing derived Codable shape is unchanged")
+    }
+
+    func test_timelineSelectionRevalidatesExactOwnerAndFailsClosed() throws {
+        let old = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "05", prefix: "SAME"), modifiedAt: Date(), domicile: "ANC"))
+        let new = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "20", prefix: "SAME"), modifiedAt: Date(), domicile: "ANC"))
+        let anchor = try XCTUnwrap(old.legs.first)
+        let selection = try XCTUnwrap(TimelineTripActionSelection(leg: anchor, schedules: [old, new]))
+        XCTAssertEqual(selection.resolvedIDs(in: [old, new]), [old.id])
+        XCTAssertTrue(selection.matches(try XCTUnwrap(old.legs.last), in: [old, new]))
+        XCTAssertFalse(selection.matches(try XCTUnwrap(new.legs.first), in: [old, new]))
+        XCTAssertTrue(selection.resolvedIDs(in: [new]).isEmpty)
+        XCTAssertFalse(selection.matches(anchor, in: [new]))
+        XCTAssertNil(TimelineTripActionSelection(leg: anchor, schedules: []))
+        XCTAssertNil(TimelineTripActionSelection(leg: anchor, schedules: [old, old]))
+        XCTAssertTrue(selection.resolvedIDs(in: [old, old]).isEmpty)
+        func changedSchedule(_ change: (inout TripLeg) -> Void) -> PayPeriodSchedule {
+            var legs = old.legs
+            change(&legs[0])
+            return PayPeriodSchedule(id: old.id, label: old.label, tripCount: old.tripCount, legCount: legs.count, openTimeCount: old.openTimeCount, updatedAt: old.updatedAt, legs: legs, openTimeTrips: old.openTimeTrips)
+        }
+        XCTAssertTrue(selection.resolvedIDs(in: [changedSchedule { $0.id = UUID() }]).isEmpty)
+        XCTAssertTrue(selection.resolvedIDs(in: [changedSchedule { $0.payPeriod = new.id }]).isEmpty)
+        XCTAssertTrue(selection.resolvedIDs(in: [changedSchedule { $0.pairing = "OTHER" }]).isEmpty)
+        XCTAssertEqual(selection.resolvedIDs(in: [changedSchedule { $0.depUTC = "2026-07-05T13:00:00Z" }]), [old.id], "A genuine revision retaining the Trip and anchor is the same delete intent")
+        let aggregate = PayPeriodSchedule(id: old.id, label: old.label, tripCount: 2, legCount: 4, openTimeCount: 0, updatedAt: old.updatedAt, legs: old.legs + new.legs, openTimeTrips: [])
+        XCTAssertTrue(selection.resolvedIDs(in: [aggregate]).isEmpty, "Deleting a schedule cannot remove another Trip in a legacy aggregate")
+        let legacy = CrewAccessScheduleIdentity.replacingContainerID(old, with: "CA:legacy:A70001:unknown")
+        let legacySelection = try XCTUnwrap(TimelineTripActionSelection(leg: try XCTUnwrap(legacy.legs.first), schedules: [legacy]))
+        XCTAssertTrue(legacySelection.resolvedIDs(in: [legacy]).isEmpty)
+        XCTAssertNotNil(legacySelection.resolvedSchedule(in: [legacy]), "Read-only single-Trip export still resolves a legacy owner")
+    }
+
+    func test_repeatedFlightsUseScheduledSummaryHotelAndUTCContext() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("TripSummaryContexts-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "05", prefix: "SAME"), modifiedAt: Date(), domicile: "ANC"))
+        let new = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "20", prefix: "SAME"), modifiedAt: Date(), domicile: "ANC"))
+        for (day, credit, hotel) in [("05", "4:00", "Old Hotel"), ("20", "8:00", "New Hotel")] {
+            var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.identityTrip(day: day, prefix: "SAME"))) as? [String: Any])
+            root["creditTime"] = credit
+            root["hotelDetails"] = ["SDF: \(hotel) +1-555-555-5555 (15:30)"]
+            // Deliberately unrelated filenames: local-date guessing cannot provide source identity.
+            try JSONSerialization.data(withJSONObject: root).write(to: directory.appendingPathComponent("observation-\(day).json"))
+        }
+        let loaded = CrewAccessTripSummaryStore.load(directory: directory)
+        let contexts = CrewAccessTripSummaryStore.contextsByLegID(in: old.legs + new.legs)
+        let first = try XCTUnwrap(old.legs.first)
+        let second = try XCTUnwrap(new.legs.first)
+        XCTAssertNotEqual(contexts[first.id], contexts[second.id])
+        XCTAssertEqual(loaded.summary(for: first, contextKey: contexts[first.id])?.creditTime, "4:00")
+        XCTAssertEqual(loaded.summary(for: second, contextKey: contexts[second.id])?.creditTime, "8:00")
+        XCTAssertEqual(loaded.summary(for: first, contextKey: contexts[first.id])?.hotelByStation["SDF"], "Old Hotel")
+        XCTAssertEqual(loaded.summary(for: second, contextKey: contexts[second.id])?.hotelByStation["SDF"], "New Hotel")
+        XCTAssertNil(loaded.byTripID["A70001"])
+        var missing = first
+        missing.depUTC = nil
+        missing.arrUTC = "invalid"
+        XCTAssertEqual(loaded.departureUTC(for: missing, contextKey: contexts[first.id]), Self.date("2026-07-05T12:00:00Z"))
+        XCTAssertEqual(loaded.arrivalUTC(for: missing, contextKey: contexts[first.id]), Self.date("2026-07-05T14:00:00Z"))
+        XCTAssertNil(loaded.departureUTC(for: missing, contextKey: nil), "Repeated full flight keys cannot authorize a legacy fallback")
+        XCTAssertNil(loaded.departureUTC(for: missing, contextKey: "missing-context"), "A known context never falls back to another observation")
+        var actual = first
+        actual.depUTC = "2026-07-05T13:00:00Z"
+        actual.arrUTC = "2026-07-05T15:00:00Z"
+        XCTAssertEqual(loaded.departureUTC(for: actual, contextKey: contexts[first.id]), Self.date("2026-07-05T13:00:00Z"))
+        XCTAssertEqual(loaded.arrivalUTC(for: actual, contextKey: contexts[first.id]), Self.date("2026-07-05T15:00:00Z"))
+        XCTAssertTrue(TimelineTripPresentationSupport.isPastTrip(startingAt: first, in: old.legs + new.legs, nowUTC: Self.date("2026-07-10T00:00:00Z")) { loaded.arrivalUTC(for: $0, contextKey: contexts[$0.id]) })
+        XCTAssertFalse(TimelineTripPresentationSupport.isPastTrip(startingAt: second, in: old.legs + new.legs, nowUTC: Self.date("2026-07-10T00:00:00Z")) { loaded.arrivalUTC(for: $0, contextKey: contexts[$0.id]) })
+        var blocks = old.legs + new.legs
+        for i in blocks.indices { blocks[i].block = i < old.legs.count ? "1:30" : "2:00" }
+        XCTAssertEqual(TimelineTripPresentationSupport.blockCreditHHMM(startingAt: first, in: blocks), "3:00")
+        XCTAssertEqual(TimelineTripPresentationSupport.blockCreditHHMM(startingAt: second, in: blocks), "4:00")
+    }
+
+    func test_summaryReimportKeepsLatestScheduledObservationAndRejectsDuplicateLegKeys() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SummaryReimport-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let payload = Self.identityTrip(day: "05", prefix: "SAME")
+        let schedule = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: payload, modifiedAt: Date(), domicile: "ANC"))
+        var leg = try XCTUnwrap(schedule.legs.first)
+        let context = try XCTUnwrap(CrewAccessScheduleIdentity.scheduledSignature(schedule))
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any])
+        for (name, credit, modifiedAt) in [("original", "4:00", 100.0), ("revision", "6:00", 200.0)] {
+            root["creditTime"] = credit
+            let url = directory.appendingPathComponent("\(name).json")
+            try JSONSerialization.data(withJSONObject: root).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: modifiedAt)], ofItemAtPath: url.path)
+        }
+        let latest = CrewAccessTripSummaryStore.load(directory: directory)
+        XCTAssertEqual(latest.summary(for: leg, contextKey: context)?.creditTime, "6:00")
+        XCTAssertEqual(latest.summary(for: leg, contextKey: nil)?.creditTime, "6:00", "Same-context revisions are one observation")
+        var items = try XCTUnwrap(root["items"] as? [[String: Any]])
+        items.append(try XCTUnwrap(items.first))
+        root["items"] = items
+        let duplicateURL = directory.appendingPathComponent("duplicate-key.json")
+        try JSONSerialization.data(withJSONObject: root).write(to: duplicateURL)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 300)], ofItemAtPath: duplicateURL.path)
+        let duplicate = CrewAccessTripSummaryStore.load(directory: directory)
+        leg.depUTC = nil
+        XCTAssertNil(duplicate.departureUTC(for: leg, contextKey: context))
+        XCTAssertNil(duplicate.departureUTC(for: leg, contextKey: nil))
+    }
+
+    func test_legacySourceFallbackRequiresOneUnambiguousObservation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LegacySummaryContexts-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var leg = try XCTUnwrap(AppViewModel.buildCrewAccessSchedule(from: Self.identityTrip(day: "05", prefix: "SAME"), modifiedAt: Date(), domicile: "ANC")?.legs.first)
+        leg.depUTC = nil; leg.arrUTC = nil; leg.stdUTC = nil; leg.staUTC = nil; leg.originalSTDUTC = nil; leg.originalSTAUTC = nil
+        XCTAssertTrue(CrewAccessTripSummaryStore.contextsByLegID(in: [leg]).isEmpty)
+        for day in ["05", "20"] {
+            var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.identityTrip(day: day, prefix: "SAME"))) as? [String: Any])
+            var items = try XCTUnwrap(root["items"] as? [[String: Any]])
+            for i in items.indices {
+                for key in ["stdUtc", "staUtc", "originalStdUtc", "originalStaUtc"] { items[i].removeValue(forKey: key) }
+            }
+            root["items"] = items
+            root["creditTime"] = "5:00"
+            try JSONSerialization.data(withJSONObject: root).write(to: directory.appendingPathComponent("legacy-\(day).json"))
+            let loaded = CrewAccessTripSummaryStore.load(directory: directory)
+            if day == "05" {
+                XCTAssertEqual(loaded.departureUTC(for: leg, contextKey: nil), Self.date("2026-07-05T12:00:00Z"))
+                XCTAssertEqual(loaded.summary(for: leg, contextKey: nil)?.creditTime, "5:00")
+            } else {
+                XCTAssertNil(loaded.departureUTC(for: leg, contextKey: nil))
+                XCTAssertNil(loaded.arrivalUTC(for: leg, contextKey: nil))
+                XCTAssertNil(loaded.summary(for: leg, contextKey: nil))
+            }
+        }
     }
 
     // MARK: - Fixtures

@@ -1,5 +1,83 @@
 import Foundation
 
+struct TimelineTripActionSelection: Equatable {
+    let scheduleID: String
+    let containerID: String
+    let pairing: String
+    let anchorLegID: UUID
+
+    init?(leg: TripLeg, schedules: [PayPeriodSchedule]) {
+        let pairing = leg.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !leg.payPeriod.isEmpty, !pairing.isEmpty else { return nil }
+        let owners = schedules.filter { schedule in
+            schedule.legs.contains {
+                $0.id == leg.id && $0.payPeriod == leg.payPeriod
+                    && $0.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == pairing
+            }
+        }
+        guard owners.count == 1, let owner = owners.first else { return nil }
+        scheduleID = owner.id
+        containerID = leg.payPeriod
+        self.pairing = pairing
+        anchorLegID = leg.id
+    }
+
+    func matches(_ leg: TripLeg) -> Bool {
+        leg.payPeriod == containerID
+            && leg.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == pairing
+    }
+
+    func matches(_ leg: TripLeg, in schedules: [PayPeriodSchedule]) -> Bool {
+        resolvedSchedule(in: schedules) != nil && matches(leg)
+    }
+
+    func resolvedSchedule(in schedules: [PayPeriodSchedule]) -> PayPeriodSchedule? {
+        let matches = schedules.filter { schedule in
+            schedule.id == scheduleID && schedule.legs.contains { $0.id == anchorLegID && self.matches($0) }
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func resolvedIDs(in schedules: [PayPeriodSchedule]) -> Set<String> {
+        guard CrewAccessScheduleIdentity.isCanonicalID(scheduleID), scheduleID == containerID,
+              let schedule = resolvedSchedule(in: schedules),
+              !schedule.legs.isEmpty, schedule.legs.allSatisfy(matches) else { return [] }
+        // A legacy aggregate cannot be deleted as one Trip through the schedule-ID API.
+        return [scheduleID]
+    }
+}
+
+enum TimelineTripPresentationSupport {
+    static func legs(startingAt anchor: TripLeg, in legs: [TripLeg]) -> [TripLeg] {
+        let pairing = anchor.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return legs.filter {
+            $0.payPeriod == anchor.payPeriod
+                && $0.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == pairing
+        }
+    }
+
+    static func isPastTrip(
+        startingAt anchor: TripLeg,
+        in legs: [TripLeg],
+        nowUTC: Date,
+        arrivalUTC: (TripLeg) -> Date?
+    ) -> Bool {
+        guard let end = self.legs(startingAt: anchor, in: legs).compactMap(arrivalUTC).max() else { return false }
+        return end < nowUTC
+    }
+
+    static func blockCreditHHMM(startingAt anchor: TripLeg, in legs: [TripLeg]) -> String? {
+        let minutes = self.legs(startingAt: anchor, in: legs).reduce(0) { total, leg in
+            let parts = leg.block.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+            guard parts.count == 2, let hours = Int(parts[0]), let minutes = Int(parts[1]),
+                  hours >= 0, (0...59).contains(minutes) else { return total }
+            return total + hours * 60 + minutes
+        }
+        guard minutes > 0 else { return nil }
+        return "\(minutes / 60):\(String(format: "%02d", minutes % 60))"
+    }
+}
+
 struct TimelineDaySection: Identifiable {
     let id: String
     let label: String

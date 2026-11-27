@@ -1,11 +1,5 @@
 import SwiftUI
 
-private struct TimelineTripActionSelection {
-    let scheduleID: String
-    let pairing: String
-    let anchorLegID: UUID
-}
-
 struct TimelineTabView: View {
     let scrollTrigger: Int
     let showsAddEventButton: Bool
@@ -15,8 +9,9 @@ struct TimelineTabView: View {
     @AppStorage("timeline_clock_display") private var timelineClockDisplayRawValue = TimelineClockDisplay.lcl.rawValue
     @AppStorage(OperationalSettings.crewBaseKey) private var crewDomicileRawValue = OperationalSettings.defaultCrewBase.rawValue
     @State private var legData = TimelineLegData(schedules: [])
-    @State private var tripDataByTripID: [String: CrewAccessTripSummary] = [:]
-    @State private var importedUTCTimesByTripAndSequence: [String: CrewAccessLegUTCTimes] = [:]
+    @State private var tripSummaryLoadID = UUID()
+    @State private var tripSummaries: CrewAccessTripSummaryStore.LoadResult = .empty
+    @State private var tripContextByLegID: [UUID: String] = [:]
     @State private var friendMatchAlert: FriendMatchPresentation?
     @State private var friendScheduleMatches: FriendScheduleMatches = .empty
     @State private var tripActionSelection: TimelineTripActionSelection?
@@ -244,17 +239,11 @@ struct TimelineTabView: View {
     }
 
     private func presentTripActions(for leg: TripLeg) {
-        guard let scheduleID = currentTimelineSchedules.first(where: { schedule in
-            schedule.legs.contains { $0.id == leg.id }
-        })?.id else {
+        guard let selection = TimelineTripActionSelection(leg: leg, schedules: currentTimelineSchedules) else {
             tripJSONExportErrorMessage = BidPeriodScheduleExportError.selectedTripUnavailable.localizedDescription
             return
         }
-        tripActionSelection = TimelineTripActionSelection(
-            scheduleID: scheduleID,
-            pairing: leg.pairing,
-            anchorLegID: leg.id
-        )
+        tripActionSelection = selection
     }
 
     private func dismissTripActions() {
@@ -262,14 +251,13 @@ struct TimelineTabView: View {
     }
 
     private func deletePendingTrip() {
-        guard let pairing = tripPendingDeletion?.pairing else { return }
-        let ids = Set(
-            viewModel.crewAccessSchedules
-                .filter { $0.legs.contains { $0.pairing == pairing } }
-                .map(\.id)
-        )
+        guard let selection = tripPendingDeletion else { return }
         tripPendingDeletion = nil
-        Task { await viewModel.deleteCrewAccessTrips(ids: ids) }
+        Task { @MainActor in
+            let ids = selection.resolvedIDs(in: viewModel.crewAccessSchedules)
+            guard !ids.isEmpty else { return }
+            await viewModel.deleteCrewAccessTrips(ids: ids)
+        }
     }
 
     private func exportSelectedTripJSON() {
@@ -315,13 +303,8 @@ struct TimelineTabView: View {
     private func selectedTripSchedule(
         for selection: TimelineTripActionSelection
     ) -> PayPeriodSchedule? {
-        guard let schedule = currentTimelineSchedules.first(where: { candidate in
-            candidate.id == selection.scheduleID
-                && candidate.legs.contains { $0.id == selection.anchorLegID }
-        }) else {
-            return nil
-        }
-        let legs = schedule.legs.filter { $0.pairing == selection.pairing }
+        guard let schedule = selection.resolvedSchedule(in: currentTimelineSchedules) else { return nil }
+        let legs = schedule.legs.filter(selection.matches)
         guard !legs.isEmpty else { return nil }
         return PayPeriodSchedule(
             id: schedule.id,
@@ -382,7 +365,7 @@ struct TimelineTabView: View {
                             ForEach(section.entries) { entry in
                                 switch entry {
                                 case .leg(let leg):
-                                    let isHighlighted = tripActionSelection?.pairing == leg.pairing
+                                    let isHighlighted = tripActionSelection?.matches(leg, in: currentTimelineSchedules) == true
                                     timelineRow(leg: leg, nextLegByID: connectionMap)
                                         .id("\(leg.id.uuidString)|\(selectedClockDisplay.rawValue)")
                                         .background(isHighlighted ? Color.red.opacity(0.10) : Color.clear)
@@ -406,10 +389,10 @@ struct TimelineTabView: View {
                                     }
                                     if tripBoundaryAfterLegs.contains(leg.id) {
                                         if let nextTripStartLeg = tripStartLegAfterBoundary[leg.id] {
-                                            let nextHighlighted = tripActionSelection?.pairing == nextTripStartLeg.pairing
+                                            let nextHighlighted = tripActionSelection?.matches(nextTripStartLeg, in: currentTimelineSchedules) == true
                                             tripDataCard(
-                                                forTripID: nextTripStartLeg.pairing,
-                                                isPast: isPastTrip(nextTripStartLeg.pairing),
+                                                for: nextTripStartLeg,
+                                                isPast: isPastTrip(nextTripStartLeg),
                                                 isHighlighted: nextHighlighted
                                             )
                                             .id(tripDataScrollID(leg.id))
@@ -547,7 +530,7 @@ struct TimelineTabView: View {
         let station = leg.layoverStation ?? leg.arrAirport
         // TripLeg フィールド → JSON hotelDetails の順でフォールバック
         let hotel = leg.layoverHotelName
-            ?? tripDataByTripID[leg.pairing]?.hotelByStation[CrewAccessTripSummaryStore.stationKey(station)]
+            ?? tripSummaries.summary(for: leg, contextKey: tripContextByLegID[leg.id])?.hotelByStation[CrewAccessTripSummaryStore.stationKey(station)]
             ?? ""
         let restOverlaps = friendScheduleMatches.restOverlapsByArrivalLegID[leg.id] ?? []
         let hasRestOverlap = !restOverlaps.isEmpty
@@ -737,6 +720,7 @@ struct TimelineTabView: View {
         let schedules = currentTimelineSchedules
         let data = TimelineLegData(schedules: schedules)
         legData = data
+        tripContextByLegID = CrewAccessTripSummaryStore.contextsByLegID(in: data.allLegs)
 
         // Cache day sections (depends on selectedClockDisplay via dayKey).
         cachedDaySections = buildDisplayDaySections(
@@ -763,13 +747,15 @@ struct TimelineTabView: View {
     }
 
     private func refreshTripDataCards() {
+        let loadID = UUID()
+        tripSummaryLoadID = loadID
+        let directory = viewModel.crewAccessImportSourceDirectory
         Task.detached(priority: .utility) {
-            let result = CrewAccessTripSummaryStore.load()
+            let result = directory.map { CrewAccessTripSummaryStore.load(directory: $0) } ?? .empty
             await MainActor.run {
-                tripDataByTripID = result.byTripID
-                importedUTCTimesByTripAndSequence = result.legUTCTimesByKey
-                // dayKey(for:) uses importedUTCTimesByTripAndSequence — re-cache sections
-                // now that UTC import times are available.
+                guard tripSummaryLoadID == loadID else { return }
+                tripSummaries = result
+                // Re-cache sections after loading safe source UTC fallbacks.
                 cachedDaySections = buildDisplayDaySections(
                     from: legData.allLegs,
                     manualOperationalEvents: viewModel.manualOperationalEvents,
@@ -898,14 +884,10 @@ struct TimelineTabView: View {
         event.endUTC < Date()
     }
 
-    private func isPastTrip(_ tripID: String) -> Bool {
-        let tripLegs = allLegs.filter { $0.pairing == tripID }
-        guard !tripLegs.isEmpty else { return false }
-        let endTimes: [Date] = tripLegs.compactMap { leg in
-            utcArrivalDate(for: leg) ?? parseLocalDateTime(leg.arrLocal)
+    private func isPastTrip(_ leg: TripLeg) -> Bool {
+        TimelineTripPresentationSupport.isPastTrip(startingAt: leg, in: allLegs, nowUTC: Date()) {
+            utcArrivalDate(for: $0) ?? parseLocalDateTime($0.arrLocal)
         }
-        guard let tripEnd = endTimes.max() else { return false }
-        return tripEnd < Date()
     }
 
     private func parseLocalDateTime(_ text: String) -> Date? {
@@ -992,39 +974,11 @@ struct TimelineTabView: View {
     }
 
     private func utcDepartureDate(for leg: TripLeg) -> Date? {
-        let key = CrewAccessTripSummaryStore.legUTCKey(
-            tripID: leg.pairing,
-            sequence: leg.leg,
-            flight: leg.flight,
-            depAirport: leg.depAirport,
-            arrAirport: leg.arrAirport
-        )
-        if let fromImport = importedUTCTimesByTripAndSequence[key]?.startUtc,
-           let parsedImport = LegConnectionTextBuilder.parseUTC(fromImport) {
-            return parsedImport
-        }
-        if let parsed = LegConnectionTextBuilder.parseUTC(leg.depUTC) {
-            return parsed
-        }
-        return nil
+        tripSummaries.departureUTC(for: leg, contextKey: tripContextByLegID[leg.id])
     }
 
     private func utcArrivalDate(for leg: TripLeg) -> Date? {
-        let key = CrewAccessTripSummaryStore.legUTCKey(
-            tripID: leg.pairing,
-            sequence: leg.leg,
-            flight: leg.flight,
-            depAirport: leg.depAirport,
-            arrAirport: leg.arrAirport
-        )
-        if let fromImport = importedUTCTimesByTripAndSequence[key]?.endUtc,
-           let parsedImport = LegConnectionTextBuilder.parseUTC(fromImport) {
-            return parsedImport
-        }
-        if let parsed = LegConnectionTextBuilder.parseUTC(leg.arrUTC) {
-            return parsed
-        }
-        return nil
+        tripSummaries.arrivalUTC(for: leg, contextKey: tripContextByLegID[leg.id])
     }
 
     private func localTimeText(fromUTC utcDate: Date?, airport: String) -> String? {
@@ -1168,9 +1122,10 @@ struct TimelineTabView: View {
     }
 
     @ViewBuilder
-    private func tripDataCard(forTripID tripID: String, isPast: Bool, isHighlighted: Bool = false) -> some View {
-        let summary = tripDataByTripID[tripID]
-        let creditText = formattedDurationLabel(summary?.creditTime ?? fallbackCreditHHMM(forTripID: tripID)) ?? "--"
+    private func tripDataCard(for leg: TripLeg, isPast: Bool, isHighlighted: Bool = false) -> some View {
+        let tripID = leg.pairing
+        let summary = tripSummaries.summary(for: leg, contextKey: tripContextByLegID[leg.id])
+        let creditText = formattedDurationLabel(summary?.creditTime ?? TimelineTripPresentationSupport.blockCreditHHMM(startingAt: leg, in: allLegs)) ?? "--"
         let tripCardTextColor: Color = isPast ? .gray : dateHeaderTextColor
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
@@ -1192,30 +1147,6 @@ struct TimelineTabView: View {
                 if isHighlighted { Color.red.opacity(0.18) }
             }
         }
-    }
-
-    private func fallbackCreditHHMM(forTripID tripID: String) -> String? {
-        let tripLegs = allLegs.filter { $0.pairing == tripID }
-        guard !tripLegs.isEmpty else { return nil }
-        let totalMinutes = tripLegs.reduce(0) { partial, leg in
-            partial + parseDurationMinutes(leg.block)
-        }
-        guard totalMinutes > 0 else { return nil }
-        return "\(totalMinutes / 60):\(String(format: "%02d", totalMinutes % 60))"
-    }
-
-    private func parseDurationMinutes(_ text: String) -> Int {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = trimmed.split(separator: ":")
-        guard parts.count == 2,
-              let hh = Int(parts[0]),
-              let mm = Int(parts[1]),
-              hh >= 0,
-              (0...59).contains(mm)
-        else {
-            return 0
-        }
-        return hh * 60 + mm
     }
 
     private func formattedDurationLabel(_ hhmm: String?) -> String? {

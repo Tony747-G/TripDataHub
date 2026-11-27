@@ -6,7 +6,7 @@ import Foundation
 /// Read-only — INV-006: JSON files are never written or deleted by this store.
 struct CrewAccessTripSummary {
     let tripId: String
-    /// "{YYYY-MM-DD}_{tripId}" uppercase — iPad fileKey lookup format.
+    /// Original source filename stem, uppercase, retained for diagnostics.
     let fileKey: String
     let creditTime: String?
     let tripDays: String?
@@ -15,7 +15,7 @@ struct CrewAccessTripSummary {
     let hotelByStation: [String: String]
 }
 
-/// UTC leg times stored alongside each trip, keyed by "tripId|sequence".
+/// UTC leg times retained for models whose resolved UTC endpoint is unavailable.
 struct CrewAccessLegUTCTimes {
     let startUtc: String
     let endUtc: String
@@ -24,107 +24,118 @@ struct CrewAccessLegUTCTimes {
 // MARK: - Store
 
 /// Read-only reader for CrewAccess import JSON summary data.
-/// Provides both tripId-keyed (iOS) and fileKey-keyed (iPad) access from a single file pass.
+/// Scheduled context is shared by both Timeline surfaces; legacy fallbacks fail closed on ambiguity.
 enum CrewAccessTripSummaryStore {
 
     struct LoadResult {
-        /// iOS lookup: tripId → summary (latest file wins when same tripId appears in multiple files).
+        /// Compatibility lookups are available only when the source context is unambiguous.
         let byTripID: [String: CrewAccessTripSummary]
-        /// iPad lookup: "{YYYY-MM-DD}_{tripId}" uppercase → summary.
         let byFileKey: [String: CrewAccessTripSummary]
-        /// UTC times keyed by "tripId|sequence" for dayKey resolution.
         let legUTCTimesByKey: [String: CrewAccessLegUTCTimes]
+        let byScheduledContext: [String: CrewAccessTripSummary]
+        let legUTCTimesByScheduledContext: [String: CrewAccessLegUTCTimes]
+
+        static let empty = LoadResult(byTripID: [:], byFileKey: [:], legUTCTimesByKey: [:], byScheduledContext: [:], legUTCTimesByScheduledContext: [:])
+
+        func summary(for leg: TripLeg, contextKey: String?) -> CrewAccessTripSummary? {
+            if let contextKey { return byScheduledContext[contextKey] }
+            return byTripID[leg.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()]
+        }
+
+        func utcTimes(for leg: TripLeg, contextKey: String?) -> CrewAccessLegUTCTimes? {
+            let key = CrewAccessTripSummaryStore.legUTCKey(tripID: leg.pairing, sequence: leg.leg, flight: leg.flight, depAirport: leg.depAirport, arrAirport: leg.arrAirport)
+            if let contextKey { return legUTCTimesByScheduledContext["\(contextKey)|\(key)"] }
+            return legUTCTimesByKey[key]
+        }
+
+        func departureUTC(for leg: TripLeg, contextKey: String?) -> Date? {
+            LegConnectionTextBuilder.parseUTC(leg.depUTC)
+                ?? utcTimes(for: leg, contextKey: contextKey).flatMap { LegConnectionTextBuilder.parseUTC($0.startUtc) }
+        }
+
+        func arrivalUTC(for leg: TripLeg, contextKey: String?) -> Date? {
+            LegConnectionTextBuilder.parseUTC(leg.arrUTC)
+                ?? utcTimes(for: leg, contextKey: contextKey).flatMap { LegConnectionTextBuilder.parseUTC($0.endUtc) }
+        }
+    }
+
+    /// Scheduled observations match source metadata without guessing an owner or using local dates.
+    nonisolated static func contextsByLegID(in legs: [TripLeg]) -> [UUID: String] {
+        let groups = Dictionary(grouping: legs) { "\($0.payPeriod)|\($0.pairing.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())" }
+        var values: [UUID: Set<String>] = [:]
+        for group in groups.values {
+            guard let context = CrewAccessScheduleIdentity.scheduledSignature(legs: group) else { continue }
+            for leg in group { values[leg.id, default: []].insert(context) }
+        }
+        return values.compactMapValues { $0.count == 1 ? $0.first : nil }
     }
 
     nonisolated static func load() -> LoadResult {
-        let fm = FileManager.default
-        guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            return LoadResult(byTripID: [:], byFileKey: [:], legUTCTimesByKey: [:])
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return .empty }
+        return load(directory: documents.appendingPathComponent("CrewAccessImports", isDirectory: true))
+    }
+
+    nonisolated static func load(directory: URL) -> LoadResult {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return .empty }
+        struct Source {
+            let date: Date
+            let fileKey: String
+            let tripID: String
+            let context: String?
+            let decoded: TripSummaryJSON
         }
-        let dir = documents.appendingPathComponent("CrewAccessImports", isDirectory: true)
-        guard fm.fileExists(atPath: dir.path) else {
-            return LoadResult(byTripID: [:], byFileKey: [:], legUTCTimesByKey: [:])
-        }
-
-        let urls: [URL]
-        do {
-            urls = try fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            )
-        } catch {
-            return LoadResult(byTripID: [:], byFileKey: [:], legUTCTimesByKey: [:])
-        }
-
-        // Collect latest file per (tripId, fileKey) to handle re-imports.
-        var latestByTripID: [String: (date: Date, url: URL, fileKey: String)] = [:]
-        var latestByFileKey: [String: (date: Date, url: URL)] = [:]
-
-        for url in urls {
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
-                  values.isRegularFile == true,
-                  url.pathExtension.lowercased() == "json"
-            else { continue }
-
-            let modifiedAt = values.contentModificationDate ?? .distantPast
+        var latest: [String: Source] = [:]
+        // Sort before selecting so equal modification dates have a deterministic winner.
+        for url in urls.sorted(by: { $0.path < $1.path }) {
+            guard url.pathExtension.lowercased() == "json",
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]), values.isRegularFile == true,
+                  let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode(TripSummaryJSON.self, from: data) else { continue }
+            let tripID = decoded.tripId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard !tripID.isEmpty else { continue }
             let fileKey = url.deletingPathExtension().lastPathComponent.uppercased()
-            guard !fileKey.isEmpty else { continue }
-
-            // Decode just enough to get the tripId for the iOS key.
-            guard let data = try? Data(contentsOf: url),
-                  let header = try? JSONDecoder().decode(TripIDHeader.self, from: data)
-            else { continue }
-
-            let tripId = header.tripId.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !tripId.isEmpty else { continue }
-
-            if latestByTripID[tripId].map({ modifiedAt > $0.date }) ?? true {
-                latestByTripID[tripId] = (modifiedAt, url, fileKey)
-            }
-            if latestByFileKey[fileKey].map({ modifiedAt > $0.date }) ?? true {
-                latestByFileKey[fileKey] = (modifiedAt, url)
+            let context = CrewAccessScheduleIdentity.scheduledSignature(
+                tripID: tripID,
+                departures: decoded.items.compactMap { $0.stdUtc.flatMap(LegConnectionTextBuilder.parseUTC) ?? $0.originalStdUtc.flatMap(LegConnectionTextBuilder.parseUTC) },
+                arrivals: decoded.items.compactMap { $0.staUtc.flatMap(LegConnectionTextBuilder.parseUTC) ?? $0.originalStaUtc.flatMap(LegConnectionTextBuilder.parseUTC) }
+            )
+            // A provenance-free legacy file stays a separate observation, never a guessed Trip.
+            let observation = context.map { "scheduled|\($0)" } ?? "legacy|\(fileKey)"
+            let date = values.contentModificationDate ?? .distantPast
+            if latest[observation].map({ date >= $0.date }) ?? true {
+                latest[observation] = Source(date: date, fileKey: fileKey, tripID: tripID, context: context, decoded: decoded)
             }
         }
-
-        // Build result dictionaries.
-        var byTripID: [String: CrewAccessTripSummary] = [:]
+        var summaries: [String: [CrewAccessTripSummary]] = [:]
         var byFileKey: [String: CrewAccessTripSummary] = [:]
-        var legUTCTimesByKey: [String: CrewAccessLegUTCTimes] = [:]
-
-        // Parse files referenced by tripId index (iOS path + UTC times).
-        for (tripId, (_, url, fileKey)) in latestByTripID {
-            guard let data = try? Data(contentsOf: url),
-                  let decoded = try? JSONDecoder().decode(TripSummaryJSON.self, from: data)
-            else { continue }
-
-            let summary = buildSummary(tripId: tripId, fileKey: fileKey, decoded: decoded)
-            byTripID[tripId] = summary
-
-            for item in decoded.items {
-                let key = legUTCKey(
-                    tripID: tripId,
-                    sequence: item.sequence,
-                    flight: item.flight,
-                    depAirport: item.depAirport,
-                    arrAirport: item.arrAirport
-                )
-                legUTCTimesByKey[key] = CrewAccessLegUTCTimes(startUtc: item.startUtc, endUtc: item.endUtc)
+        var byContext: [String: CrewAccessTripSummary] = [:]
+        var times: [String: CrewAccessLegUTCTimes] = [:]
+        var timeObservationCounts: [String: Int] = [:]
+        var scopedTimes: [String: CrewAccessLegUTCTimes] = [:]
+        for source in latest.values {
+            let summary = buildSummary(tripId: source.tripID, fileKey: source.fileKey, decoded: source.decoded)
+            summaries[source.tripID, default: []].append(summary)
+            byFileKey[source.fileKey] = summary
+            if let context = source.context { byContext[context] = summary }
+            let itemsByKey = Dictionary(grouping: source.decoded.items) {
+                legUTCKey(tripID: source.tripID, sequence: $0.sequence, flight: $0.flight, depAirport: $0.depAirport, arrAirport: $0.arrAirport)
+            }
+            for (key, items) in itemsByKey {
+                // Duplicate full leg keys within one observation are also ambiguous.
+                timeObservationCounts[key, default: 0] += items.count
+                guard items.count == 1, let item = items.first else { continue }
+                let value = CrewAccessLegUTCTimes(startUtc: item.startUtc, endUtc: item.endUtc)
+                times[key] = value
+                if let context = source.context { scopedTimes["\(context)|\(key)"] = value }
             }
         }
-
-        // Parse files referenced by fileKey index (iPad path).
-        for (fileKey, (_, url)) in latestByFileKey {
-            guard let data = try? Data(contentsOf: url),
-                  let decoded = try? JSONDecoder().decode(TripSummaryJSON.self, from: data)
-            else { continue }
-
-            let tripId = decoded.tripId.trimmingCharacters(in: .whitespacesAndNewlines)
-            let summary = buildSummary(tripId: tripId, fileKey: fileKey, decoded: decoded)
-            byFileKey[fileKey] = summary
-        }
-
-        return LoadResult(byTripID: byTripID, byFileKey: byFileKey, legUTCTimesByKey: legUTCTimesByKey)
+        return LoadResult(
+            byTripID: summaries.compactMapValues { $0.count == 1 ? $0.first : nil },
+            byFileKey: byFileKey,
+            legUTCTimesByKey: times.filter { timeObservationCounts[$0.key] == 1 },
+            byScheduledContext: byContext,
+            legUTCTimesByScheduledContext: scopedTimes
+        )
     }
 
     // MARK: - Private helpers
@@ -260,10 +271,6 @@ enum CrewAccessTripSummaryStore {
 
     // MARK: - JSON models (private)
 
-    private struct TripIDHeader: Decodable {
-        let tripId: String
-    }
-
     private struct TripSummaryJSON: Decodable {
         let tripId: String
         let creditTime: String?
@@ -294,5 +301,9 @@ enum CrewAccessTripSummaryStore {
         let arrAirport: String
         let startUtc: String
         let endUtc: String
+        let stdUtc: String?
+        let staUtc: String?
+        let originalStdUtc: String?
+        let originalStaUtc: String?
     }
 }
