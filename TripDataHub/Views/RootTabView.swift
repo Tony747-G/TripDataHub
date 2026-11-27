@@ -6,6 +6,10 @@ private enum IPhonePrimaryScreen {
 }
 
 enum RosterLayoutPolicy {
+    static let expandedPhoneTimelineFraction: CGFloat = 0.40
+    static let standardTimelineFraction: CGFloat = 0.30
+    static let expandedPhonePreviousBidPeriodCount = 3
+
     static func usesExpandedPhoneRoster(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) -> Bool {
         horizontal == .regular && vertical == .regular
     }
@@ -16,7 +20,7 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @StateObject private var calendarPresentation = CalendarPresentationState()
+    @StateObject private var calendarPresentation = CalendarPresentationOwner()
     @State private var rosterDetailSelection: RosterDetailSelection?
     @State private var selectedRosterTripID: String?
     @State private var selectedRosterBidPeriodID: String?
@@ -57,7 +61,8 @@ struct RootTabView: View {
                         RosterContentView(
                             selectedTripID: $selectedRosterTripID, selectedBidPeriodID: $selectedRosterBidPeriodID,
                             calendarPopupTripID: $selectedCalendarTripID, timelineScrollTrigger: $rosterScrollTrigger,
-                            calendarPresentation: calendarPresentation,
+                            calendarPresentation: calendarPresentation.state, timelineWidthFraction: RosterLayoutPolicy.expandedPhoneTimelineFraction,
+                            calendarPreviousBidPeriodCount: RosterLayoutPolicy.expandedPhonePreviousBidPeriodCount,
                             onOpenDetail: { detail in
                                 guard rosterDetailSelection == nil else { return }
                                 rosterDetailSelection = detail
@@ -82,10 +87,6 @@ struct RootTabView: View {
                         }
                 }
 
-                floatingMenu
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 24)
-
                 if let tripID = selectedCalendarTripID, expandedRoster || primaryScreen != .calendar {
                     CalendarTripTimelinePopup(tripID: tripID) { selectedCalendarTripID = nil }
                         .environmentObject(viewModel)
@@ -94,6 +95,12 @@ struct RootTabView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background((expandedRoster ? Color(.secondarySystemBackground) : Color(.systemBackground)).ignoresSafeArea())
         }
+        .modifier(PhoneActionNavigation(
+            isExpanded: $menuExpanded, items: menuItems,
+            expandedRoster: RosterLayoutPolicy.usesExpandedPhoneRoster(
+                horizontal: horizontalSizeClass, vertical: verticalSizeClass
+            )
+        ))
         .modifier(RosterDetailPresentation(selection: $rosterDetailSelection))
         .sheet(isPresented: Binding(
             get: {
@@ -203,8 +210,6 @@ struct RootTabView: View {
         .preferredColorScheme(selectedAppearanceMode.colorScheme)
     }
 
-    private let verticalMenuItemSpacing: CGFloat = 54
-
     private func updateExternalImportPreviewPresentation(pendingImportID: UUID? = nil) {
         isShowingImportPreviewFromExternalOpen = ImportPreviewPresentationPolicy.externalPreviewIsPresented(
             pendingImportID: pendingImportID ?? viewModel.pendingImport?.id,
@@ -224,7 +229,7 @@ struct RootTabView: View {
         )
     }
 
-    private var floatingMenu: some View {
+    private var menuItems: [ExpandableFloatingMenuItem] {
         var items: [ExpandableFloatingMenuItem] = [
             ExpandableFloatingMenuItem(
                 id: "timeline",
@@ -266,7 +271,7 @@ struct RootTabView: View {
         items.append(ExpandableFloatingMenuItem(id: "settings", icon: "gearshape", label: "Settings") {
             showingSettings = true
         })
-        return ExpandableFloatingMenu(isExpanded: $menuExpanded, items: items, itemSpacing: verticalMenuItemSpacing)
+        return items
     }
 
     private func migrateFontSizeDefaultIfNeeded() {

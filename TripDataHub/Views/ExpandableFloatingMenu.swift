@@ -79,3 +79,93 @@ struct ExpandableFloatingMenu: View {
         .accessibilityLabel(item.label)
     }
 }
+
+/// A stable navigation host lets the system place phone actions in its vertical bar.
+/// Ordinary phones retain their existing floating menu; expanded portrait reserves
+/// a narrow rail when the system prefers horizontal bars.
+struct PhoneActionNavigation: ViewModifier {
+    @Binding var isExpanded: Bool
+    let items: [ExpandableFloatingMenuItem]
+    let expandedRoster: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            NavigationStack {
+                PhoneActionNavigationContent(
+                    isExpanded: $isExpanded, items: items, expandedRoster: expandedRoster,
+                    content: content
+                )
+            }
+        } else {
+            content.overlay(alignment: .bottomTrailing) {
+                ExpandableFloatingMenu(isExpanded: $isExpanded, items: items)
+                    .padding(.trailing, 14).padding(.bottom, 24)
+            }
+        }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct PhoneActionNavigationContent<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var verticalEdge
+    @Binding var isExpanded: Bool
+    let items: [ExpandableFloatingMenuItem]
+    let expandedRoster: Bool
+    let content: Content
+
+    var body: some View {
+        content
+            // Row backgrounds may bleed through system bar translucency even
+            // when their foreground already respects the safe area.
+            .clipped()
+            .background {
+                (verticalEdge != nil ? Color.black : Color(
+                    expandedRoster ? .secondarySystemBackground : .systemBackground
+                )).ignoresSafeArea()
+            }
+            .safeAreaInset(edge: .trailing, spacing: 0) {
+                if verticalEdge == nil && expandedRoster {
+                    GeometryReader { rail in
+                        ScrollView {
+                            VStack(spacing: 10) {
+                                ForEach(items) { item in
+                                    Button(item.label, systemImage: item.icon, action: item.action)
+                                        .labelStyle(.iconOnly)
+                                        .frame(width: 44, height: 44)
+                                        .tint(item.isActive ? Color.accentColor : Color.primary)
+                                }
+                            }
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: rail.size.height, alignment: .bottom)
+                        }
+                        .defaultScrollAnchor(.bottom)
+                    }
+                    .frame(width: 60)
+                    .background(Color(.secondarySystemBackground))
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if verticalEdge == nil && !expandedRoster {
+                    ExpandableFloatingMenu(isExpanded: $isExpanded, items: items)
+                        .padding(.trailing, 14).padding(.bottom, 24)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(verticalEdge == nil ? .hidden : .visible, for: .navigationBar)
+            .toolbarBackground(Color.black, for: .bottomBar)
+            .toolbarColorScheme(.dark, for: .bottomBar)
+            .toolbarBackgroundVisibility(verticalEdge == nil ? .automatic : .visible, for: .bottomBar)
+            .toolbar {
+                if verticalEdge != nil {
+                    ForEach(items) { item in
+                        ToolbarItem(placement: .bottomBar) {
+                            Button(item.label, systemImage: item.icon, action: item.action)
+                                .tint(item.isActive ? Color.accentColor : Color.primary)
+                        }
+                    }
+                }
+            }
+            .onChange(of: verticalEdge) { _, _ in isExpanded = false }
+    }
+}

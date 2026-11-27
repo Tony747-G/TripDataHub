@@ -1,3 +1,20 @@
+> Follow-up 2 caches generated Calendar sections and prepared week spans at the existing
+> layout-cache invalidation boundary. The physical follow-up expands Duo inner Calendar to
+> BP −3…+2; ordinary iPad keeps −1…+2 and compact phone keeps −2…+2. Native
+> vertical action rails have an opaque black base and dark toolbar color scheme; foreground
+> content drawing is clipped to its existing bounds so row backgrounds cannot bleed into the rail.
+>
+> Physical Duo follow-up: the accepted Phase 1 results below remain historical evidence. The
+> authorized targeted refinement uses a native vertical action toolbar where supported and a
+> reserved trailing action rail in expanded portrait, preserving ordinary phone navigation.
+> Both rail presentations group actions at the bottom with Settings last. The regular Calendar
+> header adapts title/date arrangement to preserve single-line BP navigation in the narrower pane.
+> Only expanded-phone landscape changes to 40/60; iPad stays 30/70. Parent Calendar/detail state
+> ownership is unchanged. Physical Before captures with Rotation Lock off did rotate to Calendar-only
+> portrait, so the reported orientation failure was not reproduced and orientation configuration
+> is retained. Follow-up focused tests and physical Before/After evidence are recorded in
+> `output/duo-ui-followup-20261127T024347Z/` (project-local private evidence).
+
 # Phase 1C native layout contract and verification
 
 ## Scope and requirements
@@ -11,7 +28,7 @@ layout change. The original dirty worktree remains preserved.
 |---|---|
 | Duo outer, portrait and landscape | Existing phone Timeline and navigation |
 | Duo inner portrait | Existing iPad Calendar only |
-| Duo inner landscape | Existing iPad Timeline/Calendar composition, 30/70 |
+| Duo inner landscape | Shared iPad Timeline/Calendar components, widened phone split 40/60 |
 | Standard phone portrait and landscape | Existing phone presentation |
 | iPad portrait and landscape | Existing iPad presentation |
 
@@ -56,7 +73,11 @@ selects Calendar-only or 30/70 content. Calendar keeps a stable structural posit
 orientations. The complete iPad workspace, with its additional presenters and synchronization
 task, is not embedded in the phone root.
 
-Each stable parent owns its `CalendarPresentationState`. The optional phone Calendar has a
+Each stable parent retains its `CalendarPresentationState` through a non-forwarding
+`CalendarPresentationOwner`. Only the Calendar observes scroll publications; the root and
+Roster pass the reference without subscribing, so fractional anchor/native-position updates
+do not invalidate sibling Timeline rendering. Ownership and native restoration are unchanged.
+The optional phone Calendar has a
 separate state object, so an invisible Calendar cannot compete with the expanded Roster.
 Center BP, visible/header BP, semantic BP/week/fraction anchor, and separate Calendar/Sidebar
 selections remain transient state; no storage migration is involved. Caches refresh on remount.

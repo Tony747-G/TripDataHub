@@ -4,6 +4,7 @@ import JavaScriptCore
 import WebKit
 import CryptoKit
 import Observation
+import Combine
 @testable import TripDataHub
 
 final class ExternalOpenImportCoordinatorTests: XCTestCase {
@@ -4790,6 +4791,41 @@ final class ImportPreviewDensityTests: XCTestCase {
 
 @MainActor
 final class AdaptiveRosterPresentationTests: XCTestCase {
+    func test_expandedPhoneWindowIncludesThreePreviousAndTwoFollowingPeriods() throws {
+        let center = try XCTUnwrap(bidPeriod(identifier: "BP26-07", domicile: "ANC"))
+        let window = bidPeriodWindow(
+            centeredOn: center,
+            previousCount: RosterLayoutPolicy.expandedPhonePreviousBidPeriodCount,
+            nextCount: 2, domicile: "ANC"
+        )
+        XCTAssertEqual(window.map(\.id), ["BP26-04", "BP26-05", "BP26-06", "BP26-07", "BP27-01", "BP27-02"])
+        XCTAssertEqual(window.first { $0.id == center.id }?.days.count, 28)
+    }
+
+    func test_calendarScrollPublishesOnlyToCalendarWhileOwnerRetainsPresentation() {
+        let owner = CalendarPresentationOwner()
+        let state = owner.state
+        let instance = UUID()
+        state.activate(instance, domicile: "ANC")
+        state.resize(to: CGSize(width: 600, height: 900), instanceID: instance)
+        var ownerUpdates = 0
+        var calendarUpdates = 0
+        let ownerSubscription = owner.objectWillChange.sink { ownerUpdates += 1 }
+        let calendarSubscription = state.objectWillChange.sink { calendarUpdates += 1 }
+        let anchor = CalendarViewportAnchor(bidPeriodID: "BP26-06", weekIndex: 3, fraction: 0.4)
+        state.anchor = anchor
+        state.resize(to: CGSize(width: 900, height: 600), instanceID: instance)
+        let successor = UUID()
+        state.activate(successor, domicile: "ANC")
+
+        XCTAssertTrue(owner.state === state)
+        XCTAssertEqual(state.pendingRestoration, anchor)
+        XCTAssertEqual(state.activeInstanceID, successor)
+        XCTAssertGreaterThan(calendarUpdates, 0, "Calendar must still observe anchor and restoration updates")
+        XCTAssertEqual(ownerUpdates, 0, "Scroll updates must not invalidate parent chrome and sibling Timeline")
+        withExtendedLifetime((ownerSubscription, calendarSubscription)) {}
+    }
+
     func test_expandedRosterRequiresBothRegularTraits() {
         XCTAssertTrue(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: .regular, vertical: .regular))
         XCTAssertFalse(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: .regular, vertical: .compact), "ordinary large iPhone landscape stays Timeline")

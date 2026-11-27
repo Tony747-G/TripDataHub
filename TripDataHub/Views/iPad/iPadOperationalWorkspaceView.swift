@@ -44,7 +44,9 @@ struct RosterContentView: View {
     @Binding var selectedBidPeriodID: String?
     @Binding var calendarPopupTripID: String?
     @Binding var timelineScrollTrigger: UUID
-    @ObservedObject var calendarPresentation: CalendarPresentationState
+    let calendarPresentation: CalendarPresentationState
+    var timelineWidthFraction: CGFloat = RosterLayoutPolicy.standardTimelineFraction
+    var calendarPreviousBidPeriodCount: Int = 1
     let onOpenDetail: (RosterDetailSelection) -> Void
 
     var body: some View {
@@ -56,14 +58,15 @@ struct RosterContentView: View {
                         selectedTripID: $selectedTripID, scrollToDefaultTrigger: $timelineScrollTrigger,
                         onOpenDetail: onOpenDetail
                     )
-                        .frame(width: geometry.size.width * 0.30)
+                        .frame(width: geometry.size.width * timelineWidthFraction)
                         .clipped()
                     Divider()
                 }
                 IPadBidPeriodCalendarView(
                     selectedTripID: $calendarPopupTripID,
                     selectedBidPeriodID: $selectedBidPeriodID,
-                    presentationState: calendarPresentation, onOpenDetail: onOpenDetail
+                    presentationState: calendarPresentation,
+                    previousBidPeriodCount: calendarPreviousBidPeriodCount, onOpenDetail: onOpenDetail
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -103,7 +106,7 @@ struct IPadOperationalWorkspaceView: View {
         PilotQualification(rawValue: pilotQualificationRawValue) ?? .captain
     }
 
-    @StateObject private var calendarPresentation = CalendarPresentationState()
+    @StateObject private var calendarPresentation = CalendarPresentationOwner()
     @State private var rosterDetailSelection: RosterDetailSelection?
     @State private var selectedTripID: String?
     @State private var selectedBidPeriodID: String?
@@ -134,7 +137,7 @@ struct IPadOperationalWorkspaceView: View {
             RosterContentView(
                 selectedTripID: $selectedTripID, selectedBidPeriodID: $selectedBidPeriodID,
                 calendarPopupTripID: $calendarPopupTripID, timelineScrollTrigger: $timelineScrollTrigger,
-                calendarPresentation: calendarPresentation,
+                calendarPresentation: calendarPresentation.state,
                 onOpenDetail: { detail in
                     guard rosterDetailSelection == nil else { return }
                     rosterDetailSelection = detail

@@ -363,8 +363,11 @@ and `AppViewModelDeviceSyncTests`.
 
 **Rule:** The phone root remains stable across native display/pose changes. A regular horizontal
 and regular vertical size class enables the shared expanded Roster; local tall containers show
-the existing iPad Calendar, and wide containers show the existing 30/70 Sidebar/Calendar.
-Other phone trait combinations retain Timeline. The iPad uses the same Roster composition.
+the existing iPad Calendar, and wide containers show Sidebar/Calendar at 40/60 on expanded
+phones and the existing 30/70 on iPad. Other phone trait combinations retain Timeline.
+Phone actions use the system vertical toolbar when preferred; expanded portrait reserves a
+separate action rail, while ordinary phones retain the floating menu. Actions never cover
+Duo Roster rows; rail actions align to the bottom with Settings last. The navigation host and presentation owners remain mounted through changes.
 Foreground layout uses the native safe proposal without subtracting its insets again; background
 surfaces may extend beyond those edges. Orientation and scene configuration are unchanged.
 

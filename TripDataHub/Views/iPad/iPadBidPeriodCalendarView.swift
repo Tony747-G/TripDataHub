@@ -22,6 +22,13 @@ struct CalendarViewportAnchor: Equatable {
 }
 
 @MainActor
+final class CalendarPresentationOwner: ObservableObject {
+    // Keep one presentation across adaptive remounts without forwarding per-scroll
+    // publications into the workspace and its sibling Timeline. Calendar observes it.
+    let state = CalendarPresentationState()
+}
+
+@MainActor
 final class CalendarPresentationState: ObservableObject {
     @Published var centeredBidPeriod: CalendarBidPeriod?
     @Published var headerBidPeriod: CalendarBidPeriod?
@@ -102,6 +109,7 @@ struct IPadBidPeriodCalendarView: View {
     @Binding var selectedTripID: String?
     @Binding var selectedBidPeriodID: String?
     let presentationStyle: BidPeriodCalendarPresentationStyle
+    private let previousBidPeriodCount: Int
     @ObservedObject private var presentationState: CalendarPresentationState
     private let onOpenDetail: ((RosterDetailSelection) -> Void)?
     @State private var instanceID = UUID()
@@ -127,6 +135,8 @@ struct IPadBidPeriodCalendarView: View {
     // Layout cache: keyed by BP.id. Populated by refreshCalendarLayouts().
     // selectedTripID changes do NOT invalidate the cache.
     @State private var bpLayoutCache: [String: CalendarBPLayout] = [:]
+    @State private var cachedWindowKey: String?
+    @State private var cachedWindowSections: [IPadBidPeriodGridSection] = []
     @State private var cachedAllTrips: [CalendarTrip] = []
     @State private var dayLayerCache: [String: IPadCalendarDayLayerData] = [:]
     @State private var selectedManualOperationalEvent: ManualOperationalEvent?
@@ -142,12 +152,14 @@ struct IPadBidPeriodCalendarView: View {
         selectedBidPeriodID: Binding<String?>,
         presentationState: CalendarPresentationState,
         presentationStyle: BidPeriodCalendarPresentationStyle = .iPad,
+        previousBidPeriodCount: Int = 1,
         onOpenDetail: ((RosterDetailSelection) -> Void)? = nil
     ) {
         _selectedTripID = selectedTripID
         _selectedBidPeriodID = selectedBidPeriodID
         self.presentationState = presentationState
         self.presentationStyle = presentationStyle
+        self.previousBidPeriodCount = previousBidPeriodCount
         self.onOpenDetail = onOpenDetail
     }
 
@@ -202,11 +214,20 @@ struct IPadBidPeriodCalendarView: View {
     }
 
     /// Renders the active BP with cached surrounding sections. iPhone keeps
-    /// BP -2...BP +2; iPad retains its existing BP -1...BP +2 window.
+    /// BP -2...BP +2; regular defaults to BP -1...BP +2, expanded Duo uses -3...+2.
     /// BP26-07 (4-week BP) renders only its real 4 weeks.
+    private var calendarWindowKey: String {
+        "\(currentBidPeriod?.id ?? "")|\(domicile)|\(usesCompactPhoneLayout)|\(previousBidPeriodCount)"
+    }
+
     private var displayedBidPeriodSections: [IPadBidPeriodGridSection] {
+        if cachedWindowKey == calendarWindowKey { return cachedWindowSections }
+        return makeBidPeriodSections()
+    }
+
+    private func makeBidPeriodSections() -> [IPadBidPeriodGridSection] {
         guard let currentBidPeriod else { return [] }
-        let previousCount = usesCompactPhoneLayout ? 2 : 1
+        let previousCount = usesCompactPhoneLayout ? 2 : previousBidPeriodCount
         return bidPeriodWindow(
             centeredOn: currentBidPeriod,
             previousCount: previousCount,
@@ -229,7 +250,7 @@ struct IPadBidPeriodCalendarView: View {
             dowHeaderView
             // Row height is derived from the calendar viewport so that the active
             // 8-week BP fills the visible grid area without scrolling on iPad Pro
-            // 11-inch landscape. ±2 BPs are reachable by scrolling.
+            // 11-inch landscape. Cached surrounding BPs remain reachable by scrolling.
             GeometryReader { geo in
                 let rowHeight = usesCompactPhoneLayout
                     ? 90
@@ -272,6 +293,7 @@ struct IPadBidPeriodCalendarView: View {
             refreshCalendarLayouts()
             if let id = bp?.id { presentationState.navigate(to: id) }
         }
+        .onChange(of: previousBidPeriodCount) { _, _ in refreshCalendarLayouts() }
         .sheet(item: $selectedManualOperationalEvent) { event in
             ManualEventDetailSheet(operationalEvent: event)
                 .environmentObject(viewModel)
@@ -338,17 +360,18 @@ struct IPadBidPeriodCalendarView: View {
 
     private var regularHeaderView: some View {
         HStack(spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(activeHeaderBidPeriod?.id ?? "—")
-                    .font(.system(size: 18, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.primary)
-                Text(bidPeriodRangeLabel)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    regularHeaderTitle
+                    regularHeaderRange
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    regularHeaderTitle
+                    regularHeaderRange
+                }
             }
             .lineLimit(1)
-
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 6) {
                 Button {
@@ -388,6 +411,8 @@ struct IPadBidPeriodCalendarView: View {
                 .accessibilityLabel("Next Bid Period")
                 .accessibilityValue(nextBPLabel)
             }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 16)
         .frame(height: 44)
@@ -395,6 +420,18 @@ struct IPadBidPeriodCalendarView: View {
         .overlay(alignment: .bottom) {
             Divider()
         }
+    }
+
+    private var regularHeaderTitle: some View {
+        Text(activeHeaderBidPeriod?.id ?? "—")
+            .font(.system(size: 18, weight: .bold, design: .monospaced))
+            .foregroundStyle(.primary)
+    }
+
+    private var regularHeaderRange: some View {
+        Text(bidPeriodRangeLabel)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary)
     }
 
     private var compactHeaderView: some View {
@@ -511,6 +548,7 @@ struct IPadBidPeriodCalendarView: View {
                                 segmentsByDayIndex: segsByDay,
                                 tripsByID: tripsByID,
                                 manualOperationalEventsBySegmentID: manualEventsBySegmentID,
+                                cachedWeek: layout?.weeks[row],
                                 weekIndex: row,
                                 rowHeight: rowHeight
                             )
@@ -713,19 +751,15 @@ struct IPadBidPeriodCalendarView: View {
         segmentsByDayIndex: [Int: [CalendarSegment]],
         tripsByID: [String: CalendarTrip],
         manualOperationalEventsBySegmentID: [String: ManualOperationalEvent],
+        cachedWeek: CalendarWeekLayout?,
         weekIndex: Int,
         rowHeight: CGFloat
     ) -> some View {
-        let rowDays = (0..<7).compactMap { col -> IPadCalendarGridDay? in
-            let absoluteIndex = weekIndex * 7 + col
-            guard absoluteIndex < gridDays.count else { return nil }
-            return gridDays[absoluteIndex]
-        }
-        let rowSegments = rowDays.flatMap { gridDay -> [CalendarSegment] in
-            guard !gridDay.isOverflow else { return [] }
-            return segmentsByDayIndex[gridDay.calendarDay.index] ?? []
-        }
-        let spans = rowTripSpans(from: rowSegments, gridDays: rowDays)
+        let prepared = cachedWeek ?? makeCalendarWeekLayout(
+            gridDays: gridDays, segmentsByDayIndex: segmentsByDayIndex, weekIndex: weekIndex
+        )
+        let rowDays = prepared.days
+        let spans = prepared.spans
 
         return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
@@ -1013,6 +1047,10 @@ struct IPadBidPeriodCalendarView: View {
     /// Called on schedule change, BP navigation, or initial load.
     /// selectedTripID changes do NOT call this — segments are independent of selection.
     private func refreshCalendarLayouts() {
+        // Scroll geometry updates reuse the same bounded iPad window instead of
+        // regenerating every BP's calendar days on each measurement/frame.
+        cachedWindowSections = makeBidPeriodSections()
+        cachedWindowKey = calendarWindowKey
         let trips = normalizeCalendarTrips(from: viewModel.crewAccessSchedules)
         cachedAllTrips = trips
         var cache: [String: CalendarBPLayout] = [:]
@@ -1029,7 +1067,10 @@ struct IPadBidPeriodCalendarView: View {
                 grid: grid,
                 segmentsByDayIndex: segs,
                 tripsByID: byID,
-                manualOperationalEventsBySegmentID: manualByID
+                manualOperationalEventsBySegmentID: manualByID,
+                weeks: Dictionary(uniqueKeysWithValues: section.rowRange.map { week in
+                    (week, makeCalendarWeekLayout(gridDays: grid, segmentsByDayIndex: segs, weekIndex: week))
+                })
             )
         }
         bpLayoutCache = cache
@@ -1938,6 +1979,30 @@ private struct CalendarBPLayout {
     let segmentsByDayIndex: [Int: [CalendarSegment]]
     let tripsByID: [String: CalendarTrip]
     let manualOperationalEventsBySegmentID: [String: ManualOperationalEvent]
+    let weeks: [Int: CalendarWeekLayout]
+}
+
+/// Normalized spans are independent of the viewport and selection. Pixel sizes
+/// and selected highlighting are still resolved by the live row view.
+private struct CalendarWeekLayout {
+    let days: [IPadCalendarGridDay]
+    let spans: [IPadRowTripSpan]
+}
+
+private func makeCalendarWeekLayout(
+    gridDays: [IPadCalendarGridDay],
+    segmentsByDayIndex: [Int: [CalendarSegment]],
+    weekIndex: Int
+) -> CalendarWeekLayout {
+    let days = (0..<7).compactMap { column -> IPadCalendarGridDay? in
+        let index = weekIndex * 7 + column
+        return gridDays.indices.contains(index) ? gridDays[index] : nil
+    }
+    let segments = days.flatMap { day -> [CalendarSegment] in
+        guard !day.isOverflow else { return [] }
+        return segmentsByDayIndex[day.calendarDay.index] ?? []
+    }
+    return CalendarWeekLayout(days: days, spans: rowTripSpans(from: segments, gridDays: days))
 }
 
 private extension Color {
