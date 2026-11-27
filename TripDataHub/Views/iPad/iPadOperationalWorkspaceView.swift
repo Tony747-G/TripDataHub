@@ -3,6 +3,75 @@ import SwiftUI
 import UIKit
 #endif
 
+enum RosterDetailSelection: Identifiable {
+    case operational(ManualOperationalEvent)
+    case personal(ManualPersonalEvent)
+    case flight(TripLeg)
+
+    var id: String {
+        switch self {
+        case .operational(let event): return "operational.\(event.id)"
+        case .personal(let event): return "personal.\(event.id)"
+        case .flight(let leg): return "flight.\(leg.id)"
+        }
+    }
+}
+
+/// Keep the live detail/editor subtree above conditional Calendar and Sidebar content.
+struct RosterDetailPresentation: ViewModifier {
+    @EnvironmentObject private var viewModel: AppViewModel
+    @Binding var selection: RosterDetailSelection?
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $selection) { detail in
+            switch detail {
+            case .operational(let event):
+                ManualEventDetailSheet(operationalEvent: event).environmentObject(viewModel)
+            case .personal(let event):
+                ManualEventDetailSheet(personalEvent: event).environmentObject(viewModel)
+            case .flight(let leg):
+                FlightLegDetailSheet(leg: leg) { registration in
+                    try await viewModel.updateCrewAccessRegistration(for: leg, registration: registration)
+                }
+            }
+        }
+    }
+}
+
+/// Shared native Roster composition. Its parents own presentation, selection and navigation.
+struct RosterContentView: View {
+    @Binding var selectedTripID: String?
+    @Binding var selectedBidPeriodID: String?
+    @Binding var calendarPopupTripID: String?
+    @Binding var timelineScrollTrigger: UUID
+    @ObservedObject var calendarPresentation: CalendarPresentationState
+    let onOpenDetail: (RosterDetailSelection) -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let showsTimeline = geometry.size.width >= geometry.size.height
+            HStack(spacing: 0) {
+                if showsTimeline {
+                    IPadTimelineSidebarView(
+                        selectedTripID: $selectedTripID, scrollToDefaultTrigger: $timelineScrollTrigger,
+                        onOpenDetail: onOpenDetail
+                    )
+                        .frame(width: geometry.size.width * 0.30)
+                        .clipped()
+                    Divider()
+                }
+                IPadBidPeriodCalendarView(
+                    selectedTripID: $calendarPopupTripID,
+                    selectedBidPeriodID: $selectedBidPeriodID,
+                    presentationState: calendarPresentation, onOpenDetail: onOpenDetail
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
 // MARK: - Sidebar content type
 
 private enum IPadSidebarContent {
@@ -34,6 +103,8 @@ struct IPadOperationalWorkspaceView: View {
         PilotQualification(rawValue: pilotQualificationRawValue) ?? .captain
     }
 
+    @StateObject private var calendarPresentation = CalendarPresentationState()
+    @State private var rosterDetailSelection: RosterDetailSelection?
     @State private var selectedTripID: String?
     @State private var selectedBidPeriodID: String?
     @State private var sidebarContent: IPadSidebarContent = .ownTimeline
@@ -60,31 +131,15 @@ struct IPadOperationalWorkspaceView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            // Main split layout
-            GeometryReader { geo in
-                let isPortrait = geo.size.height > geo.size.width
-                let sidebarWidth = geo.size.width * 0.30
-                if isPortrait {
-                    // Portrait: full-width calendar with a focused trip popup.
-                    IPadBidPeriodCalendarView(
-                        selectedTripID: $calendarPopupTripID,
-                        selectedBidPeriodID: $selectedBidPeriodID
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    HStack(spacing: 0) {
-                        sidebarView
-                            .frame(width: sidebarWidth)
-                            .clipped()
-                        Divider()
-                        IPadBidPeriodCalendarView(
-                            selectedTripID: $calendarPopupTripID,
-                            selectedBidPeriodID: $selectedBidPeriodID
-                        )
-                        .frame(width: geo.size.width - sidebarWidth - 1)
-                    }
+            RosterContentView(
+                selectedTripID: $selectedTripID, selectedBidPeriodID: $selectedBidPeriodID,
+                calendarPopupTripID: $calendarPopupTripID, timelineScrollTrigger: $timelineScrollTrigger,
+                calendarPresentation: calendarPresentation,
+                onOpenDetail: { detail in
+                    guard rosterDetailSelection == nil else { return }
+                    rosterDetailSelection = detail
                 }
-            }
+            )
 
             // Tap-outside-to-dismiss overlay when menu is open
             if menuExpanded {
@@ -101,8 +156,22 @@ struct IPadOperationalWorkspaceView: View {
                 .padding(.trailing, 14)
                 .padding(.bottom, 24)
         }
-        .background(Color(.secondarySystemBackground).ignoresSafeArea(edges: .top))
+        .background(Color(.secondarySystemBackground).ignoresSafeArea())
         .preferredColorScheme(selectedAppearanceMode.colorScheme)
+        .modifier(RosterDetailPresentation(selection: $rosterDetailSelection))
+#if DEBUG
+        .onAppear {
+            if NativeLayoutUITestFixture.isEnabled {
+                switch NativeLayoutUITestFixture.screen {
+                case "menu": menuExpanded = true
+                case "browser": showingBrowser = true
+                case "settings": showingSettings = true
+                case "preview": updateExternalImportPreviewPresentation()
+                default: break
+                }
+            }
+        }
+#endif
         .task {
             viewModel.consumePendingAppGroupImportIfAvailable()
             await viewModel.syncCrewAccessDeviceData(reason: "ipad workspace")
@@ -273,14 +342,6 @@ struct IPadOperationalWorkspaceView: View {
             browserIsPresented: showingBrowser,
             settingsIsPresented: showingSettings
         )
-    }
-
-    @ViewBuilder
-    private var sidebarView: some View {
-        switch sidebarContent {
-        case .ownTimeline:
-            IPadTimelineSidebarView(selectedTripID: $selectedTripID, scrollToDefaultTrigger: $timelineScrollTrigger)
-        }
     }
 
     // MARK: Floating menu

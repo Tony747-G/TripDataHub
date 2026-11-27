@@ -356,3 +356,34 @@ again after history resolution and before any write; newly discovered targets re
 **Enforced by:** `confirmPendingImport`, `discardPendingImport`, `ImportPreviewView`, and
 controlled notification/account/journal suspension tests in `CrewAccessInProgressTripReimportTests`
 and `AppViewModelDeviceSyncTests`.
+
+---
+
+## INV-026: Adaptive Roster Has Stable Presentation Ownership
+
+**Rule:** The phone root remains stable across native display/pose changes. A regular horizontal
+and regular vertical size class enables the shared expanded Roster; local tall containers show
+the existing iPad Calendar, and wide containers show the existing 30/70 Sidebar/Calendar.
+Other phone trait combinations retain Timeline. The iPad uses the same Roster composition.
+Foreground layout uses the native safe proposal without subtracting its insets again; background
+surfaces may extend beyond those edges. Orientation and scene configuration are unchanged.
+
+**State:** Each active Calendar has one stable parent-owned presentation object. Center/visible
+BP, semantic BP/week/fraction anchor, Calendar selection and separate Sidebar selection survive
+resizing and remounting. Caches rebuild on appearance. Raw local geometry/phase can precede
+activation and must be retained; activation revalidates them even on a same-size remount.
+Using measurements for shared state or commands requires the active instance and physically matching native viewport. The complete row set, viewport,
+window/domain, row heights and content end must agree with native scroll geometry; every row
+translation must match its native content offset. Restoration issues an identical target once and completes only at its attainable
+clamped position. New navigation, user interaction and domicile changes supersede stale intent.
+Hidden phone Calendar state is separate from expanded Roster state.
+
+Editable Roster detail sheets are hosted above conditional Calendar/Sidebar content, using one
+active item and the existing detail/editor views. Their live unsaved drafts survive adaptive
+subtree removal. Callback routes and local fallback presenters are mutually exclusive. Read-only
+Calendar event panels retain selection across remount and re-resolve current chip IDs on return;
+their visibility remains scoped to the Calendar.
+
+**Enforced by:** `RosterLayoutPolicy`, `RosterContentView`, `CalendarPresentationState`, native
+Simulator visual/transition QA, `AdaptiveRosterPresentationTests`, and `RosterContinuityUITests`.
+See `docs/PHASE1C_NATIVE_LAYOUT.md` for the matrix, ownership, evidence and acceptance limits.

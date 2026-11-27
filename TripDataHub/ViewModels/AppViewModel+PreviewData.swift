@@ -2,6 +2,7 @@
 import Foundation
 import CloudKit
 import UserNotifications
+import SwiftUI
 
 enum HomeWidgetDebugAcceptanceScenario: String, CaseIterable {
     case preTrip = "pre-trip"
@@ -381,7 +382,7 @@ extension AppViewModel {
     func applyDebugLaunchOverridesIfNeeded() {
         let arguments = ProcessInfo.processInfo.arguments
 
-        if BrowserImportUITestFixture.isEnabled {
+        if BrowserImportUITestFixture.usesLocalServices {
             crewAccessSchedules = []
             bidproSchedules = []
             schedules = []
@@ -427,6 +428,27 @@ extension AppViewModel {
             errorMessage = nil
             isShowingLoginSheet = false
             didLastFetchFail = false
+        }
+
+        if NativeLayoutUITestFixture.isEnabled {
+            let seeded = NativeLayoutUITestFixture.payloads.compactMap {
+                Self.buildCrewAccessSchedule(from: $0, modifiedAt: NativeLayoutUITestFixture.referenceDate, domicile: "ANC")
+            }
+            crewAccessSchedules = seeded
+            bidproSchedules = []
+            schedules = seeded
+            lastSyncAt = NativeLayoutUITestFixture.referenceDate
+            UserDefaults.standard.set(NativeLayoutUITestFixture.isDark ? AppearanceMode.dark.rawValue : AppearanceMode.light.rawValue, forKey: "appearance_mode")
+            if NativeLayoutUITestFixture.screen == "preview", let payload = NativeLayoutUITestFixture.payloads.first,
+               let schedule = seeded.first {
+                pendingImport = PendingImport(
+                    id: UUID(), source: .crewAccessPDF, sourceFileName: "Synthetic-visual-QA.pdf",
+                    tripId: payload.tripId, tripDate: payload.tripInformationDate,
+                    parsedSchedule: schedule, jsonPayload: payload, warnings: [], errors: [],
+                    createdAt: NativeLayoutUITestFixture.referenceDate,
+                    rawExtractStats: RawExtractStats(pageCount: 1, characterCount: 100, lineCount: 10)
+                )
+            }
         }
 
         if arguments.contains("UITEST_OPENTIME_DEMO") {
@@ -505,6 +527,7 @@ extension AppViewModel {
 /// Only the explicit DEBUG launch argument supplies it; normal navigation stays URL-driven.
 enum BrowserImportUITestFixture {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("UITEST_LOCAL_BROWSER_IMPORT") }
+    static var usesLocalServices: Bool { isEnabled || NativeLayoutUITestFixture.isEnabled }
     static let sessionID = UUID().uuidString
     static var importsDirectory: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("LocalBrowserImport-" + sessionID, isDirectory: true)
@@ -515,6 +538,11 @@ enum BrowserImportUITestFixture {
         let directory = importsDirectory.deletingLastPathComponent().appendingPathComponent("LocalUITest-" + sessionID, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let defaults = UserDefaults(suiteName: "TDH.LocalUITest." + sessionID)!
+        let manualEventStore = ManualEventStore(defaults: defaults, directory: directory)
+        if NativeLayoutUITestFixture.editableDraftsEnabled,
+           let snapshot = try? NativeLayoutUITestFixture.editableEvents() {
+            try? manualEventStore.save(snapshot)
+        }
         let database = LocalUITestCloudDatabase()
         let inbox = TDHExportInboxCloudKitService(
             isFeatureEnabled: { false }, now: { Date() }, minimumScanInterval: 60,
@@ -522,6 +550,13 @@ enum BrowserImportUITestFixture {
             readChanges: { _, _, _ in .success(TDHExportInboxRecordZonePage(modificationResultsByID: [:], nextCursor: .test(0), moreComing: false)) },
             readRecords: { _, _ in .success([:]) }
         )
+        if NativeLayoutUITestFixture.isEnabled {
+            try? FileManager.default.createDirectory(at: importsDirectory, withIntermediateDirectories: true)
+            for payload in NativeLayoutUITestFixture.payloads {
+                let url = importsDirectory.appendingPathComponent(payload.tripInformationDate + "_" + payload.tripId + ".json")
+                try? JSONEncoder().encode(payload).write(to: url, options: .atomic)
+            }
+        }
         return AppViewModel(
             syncService: LocalUITestSyncService(), authService: LocalUITestAuthService(),
             cacheService: ScheduleCacheService(defaults: defaults, directory: directory),
@@ -536,7 +571,7 @@ enum BrowserImportUITestFixture {
             tdhExportInboxDeleteClient: LocalUITestInboxDeleteClient(),
             profileCloudKitService: ProfileCloudKitService(databaseProvider: { database }),
             keychainService: LocalUITestKeychain(),
-            manualEventStore: ManualEventStore(defaults: defaults, directory: directory),
+            manualEventStore: manualEventStore,
             syncStateDefaults: defaults,
             flightCountdownCoordinator: FlightCountdownCoordinator(snapshotClient: LocalUITestWidgetClient()),
             crewAccessImportsDirectory: importsDirectory,
@@ -544,8 +579,20 @@ enum BrowserImportUITestFixture {
         )
     }
 
+    private static var popupControl: String {
+        guard ProcessInfo.processInfo.arguments.contains("UITEST_LAYOUT_POPUP") else { return "" }
+        return #"""
+        <button onclick="openLayoutPopup()">Open layout popup</button>
+        <script>function openLayoutPopup(){const w=window.open('about:blank','TDHLayoutPopup');
+        w.document.open();w.document.write('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{font:18px -apple-system;margin:0;padding:12px;box-sizing:border-box;border:2px solid #2784da}button{font:inherit;min-height:44px}</style><body><h1>Layout report popup</h1><p id="initial"></p><p id="size"></p><button onclick="window.close()">Close report</button></body>');w.document.close();
+        w.document.getElementById('initial').textContent='Initial popup viewport: '+w.innerWidth+' × '+w.innerHeight;
+        function paint(){if(w.document.getElementById('size'))w.document.getElementById('size').textContent='Popup viewport: '+w.innerWidth+' × '+w.innerHeight;}
+        w.addEventListener('resize',paint);paint();}</script>
+        """#
+    }
+
     static var html: String? {
-        guard isEnabled else { return nil }
+        guard usesLocalServices else { return nil }
         return #"""
         <!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html{color-scheme:light dark}body{font:18px -apple-system;margin:0;padding:12px;box-sizing:border-box;border:2px solid #2784da;min-height:100vh}button{font:inherit;min-height:44px;padding:10px;max-width:100%}h1{font-size:22px}p{overflow-wrap:anywhere}</style>
@@ -562,7 +609,7 @@ enum BrowserImportUITestFixture {
         const bytes=Uint8Array.from(atob(pdf),c=>c.charCodeAt(0));
         const blob=new Blob([bytes,'\n% tdh-local-import-\#(sessionID)-'+runs],{type:'application/pdf'});
         window.reportWindow=window.open(URL.createObjectURL(blob),'TDHReport');}
-        </script></body></html>
+        </script>\#(popupControl)</body></html>
         """#
     }
 }
@@ -613,5 +660,136 @@ private struct LocalUITestWidgetClient: FlightCountdownSnapshotClient {
 private struct LocalUITestInboxDeleteClient: TDHExportInboxDeleting {
     func currentAccountIdentityDigest() async -> String? { nil }
     func delete(_ entry: TDHExportInboxCleanupEntry) async -> TDHExportInboxDeleteOutcome { .accountMismatch }
+}
+
+/// Fixed, synthetic source data shared by both sides of the native-layout comparison.
+enum NativeLayoutUITestFixture {
+    static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("UITEST_NATIVE_LAYOUT_QA") }
+    static var editableDraftsEnabled: Bool { isEnabled && ProcessInfo.processInfo.arguments.contains("UITEST_LAYOUT_EDITABLE_DRAFTS") }
+    static var isDark: Bool { ProcessInfo.processInfo.arguments.contains("UITEST_LAYOUT_DARK") }
+    static var screen: String {
+        ProcessInfo.processInfo.arguments.first { $0.hasPrefix("UITEST_LAYOUT_SCREEN_") }
+            .map { String($0.dropFirst("UITEST_LAYOUT_SCREEN_".count)).lowercased() } ?? "roster"
+    }
+    static let referenceDate = ISO8601DateFormatter().date(from: "2026-11-25T12:00:00Z")!
+
+    static func editableEvents() throws -> ManualEventStoreSnapshot {
+        let start = ISO8601DateFormatter().date(from: "2026-11-26T15:00:00Z")!
+        return try ManualEventStoreSnapshot(
+            operationalEvents: [ManualOperationalEvent(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                code: .reserveA, crewBase: .anc, startUTC: start, endUTC: start.addingTimeInterval(6 * 3_600),
+                createdAt: referenceDate
+            )],
+            personalEvents: [ManualPersonalEvent(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+                code: .other, startUTC: start.addingTimeInterval(8 * 3_600), endUTC: start.addingTimeInterval(9 * 3_600),
+                createdAt: referenceDate
+            )]
+        )
+    }
+
+    static var payloads: [CrewAccessTripJSON] {
+        [trip(id: "VQA101", start: "2026-11-27T14:00:00Z", legCount: 2),
+         trip(id: "VQA900", start: "2026-11-28T14:00:00Z", legCount: 12),
+         trip(id: "VQA606", start: "2026-10-20T14:00:00Z", legCount: 4)]
+    }
+
+    private static func trip(id: String, start: String, legCount: Int) -> CrewAccessTripJSON {
+        let formatter = ISO8601DateFormatter()
+        let first = formatter.date(from: start)!
+        let items = (0..<legCount).map { index in
+            let departure = first.addingTimeInterval(Double(index) * 12 * 3_600)
+            let arrival = departure.addingTimeInterval(6 * 3_600)
+            let origin = index.isMultiple(of: 2) ? "ANC" : "SDF"
+            let destination = index.isMultiple(of: 2) ? "SDF" : "ANC"
+            return CrewAccessTripItemJSON(
+                sequence: index + 1, depAirport: origin, arrAirport: destination,
+                deadhead: index == 2, flight: String(100 + index),
+                startUtc: formatter.string(from: departure), endUtc: formatter.string(from: arrival),
+                startLocalDisplay: localText(departure, airport: origin),
+                endLocalDisplay: localText(arrival, airport: destination),
+                originTz: zone(for: origin), destinationTz: zone(for: destination),
+                timeDerivation: "utc", aircraft: "747", block: "6:00",
+                stdUtc: formatter.string(from: departure), staUtc: formatter.string(from: arrival),
+                atdUtc: nil, ataUtc: nil, tailNumber: nil
+            )
+        }
+        return CrewAccessTripJSON(
+            schemaVersion: 2, source: "crewaccess_print_pdf", sourceVersion: "1", mappingVersion: "1",
+            generatedAt: formatter.string(from: referenceDate), tripId: id,
+            tripInformationDate: String(start.prefix(10)), creditTime: "18:00", tripDays: String((legCount + 1) / 2),
+            tafb: nil, dutyTotals: [], hotelDetails: [], crew: [], items: items
+        )
+    }
+
+    private static func zone(for airport: String) -> String {
+        airport == "ANC" ? "America/Anchorage" : "America/Kentucky/Louisville"
+    }
+
+    private static func localText(_ date: Date, airport: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: zone(for: airport))
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
+/// Read-only geometry evidence, compiled only in DEBUG and mounted only by the QA launch flag.
+struct NativeLayoutMetricsProbe: View {
+    @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    var body: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .onAppear { record(geometry) }
+                .onChange(of: geometry.size) { _, _ in record(geometry) }
+                .onChange(of: horizontalSizeClass) { _, _ in record(geometry) }
+                .onChange(of: verticalSizeClass) { _, _ in record(geometry) }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func record(_ geometry: GeometryProxy) {
+        let data: [String: Any] = [
+            "screen": NativeLayoutUITestFixture.screen,
+            "pendingImportID": viewModel.pendingImport?.id.uuidString ?? "",
+            "scheduleIDs": viewModel.crewAccessSchedules.map(\.id),
+            "width": geometry.size.width, "height": geometry.size.height,
+            "safeArea": ["top": geometry.safeAreaInsets.top, "bottom": geometry.safeAreaInsets.bottom,
+                         "leading": geometry.safeAreaInsets.leading, "trailing": geometry.safeAreaInsets.trailing],
+            "horizontalSizeClass": horizontalSizeClass.map { $0 == .regular ? "regular" : "compact" } ?? "unspecified",
+            "verticalSizeClass": verticalSizeClass.map { $0 == .regular ? "regular" : "compact" } ?? "unspecified"
+        ]
+        if let encoded = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys, .prettyPrinted]) {
+            try? encoded.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("native-layout-metrics.json"), options: .atomic)
+            let appearance = NativeLayoutUITestFixture.isDark ? "dark" : "light"
+            let name = "native-layout-" + appearance + "-" + NativeLayoutUITestFixture.screen + "-metrics.json"
+            try? encoded.write(to: FileManager.default.temporaryDirectory.appendingPathComponent(name), options: .atomic)
+        }
+    }
+}
+
+struct NativeCalendarQAMetadata: ViewModifier {
+    let value: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if NativeLayoutUITestFixture.isEnabled {
+            content.accessibilityValue(value)
+                .onChange(of: value, initial: true) { _, updated in
+                    try? Data(updated.utf8).write(
+                        to: FileManager.default.temporaryDirectory.appendingPathComponent("native-calendar-state.json"),
+                        options: .atomic
+                    )
+                }
+        } else {
+            content
+        }
+    }
 }
 #endif

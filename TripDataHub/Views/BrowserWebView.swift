@@ -1449,7 +1449,7 @@ extension BrowserWebView {
             // JS起点のwindow.open()（Zscaler Print等）→ シートで表示
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
             let popup = BrowserPopupWebView(
-                frame: CGRect(x: 0, y: 0, width: 375, height: 812),
+                frame: CGRect(origin: .zero, size: webView.bounds.size),
                 configuration: configuration
             )
             popup.didAttachToWindow = { [weak self, weak popup] in

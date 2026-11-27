@@ -1,7 +1,9 @@
 import XCTest
+import SwiftUI
 import JavaScriptCore
 import WebKit
 import CryptoKit
+import Observation
 @testable import TripDataHub
 
 final class ExternalOpenImportCoordinatorTests: XCTestCase {
@@ -1034,16 +1036,16 @@ final class BrowserPopupLifecycleTests: XCTestCase {
     }
 
     private func waitForPopupStateToBecomeClean(
-        _ context: PopupContext,
-        timeout: TimeInterval = 2
+        _ context: PopupContext
     ) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if popupStateIsClean(context) {
-                return
-            }
-            try? await Task.sleep(nanoseconds: 10_000_000)
+        if popupStateIsClean(context) { return }
+        let nativeCleanup = expectation(description: "Popup teardown publishes cleared native presentation")
+        withObservationTracking {
+            _ = context.viewModel.popupWebView
+        } onChange: {
+            nativeCleanup.fulfill()
         }
+        await fulfillment(of: [nativeCleanup], timeout: 5)
     }
 
     private func popupStateIsClean(_ context: PopupContext) -> Bool {
@@ -4783,5 +4785,74 @@ final class ImportPreviewDensityTests: XCTestCase {
             )
         ]))
         XCTAssertTrue(confirmation.message.contains("Trip 12165 already exists."))
+    }
+}
+
+@MainActor
+final class AdaptiveRosterPresentationTests: XCTestCase {
+    func test_expandedRosterRequiresBothRegularTraits() {
+        XCTAssertTrue(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: .regular, vertical: .regular))
+        XCTAssertFalse(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: .regular, vertical: .compact), "ordinary large iPhone landscape stays Timeline")
+        XCTAssertFalse(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: .compact, vertical: .regular), "outer portrait stays Timeline")
+        XCTAssertFalse(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: .compact, vertical: .compact), "outer landscape stays Timeline")
+        XCTAssertFalse(RosterLayoutPolicy.usesExpandedPhoneRoster(horizontal: nil, vertical: .regular))
+    }
+
+    func test_semanticAnchorUsesNewRowHeightAndAttainableScrollBounds() {
+        let anchor = CalendarViewportAnchor(bidPeriodID: "BP26-07", weekIndex: 2, fraction: 0.35)
+        XCTAssertEqual(anchor.restoredOffset(rowOrigin: 200, rowHeight: 80, maximumOffset: 900), 228, accuracy: 0.001)
+        XCTAssertEqual(anchor.restoredOffset(rowOrigin: 300, rowHeight: 120, maximumOffset: 900), 342, accuracy: 0.001)
+        XCTAssertEqual(anchor.restoredOffset(rowOrigin: 300, rowHeight: 120, maximumOffset: 320), 320)
+        XCTAssertEqual(anchor.restoredOffset(rowOrigin: -300, rowHeight: 120, maximumOffset: 320), 0)
+    }
+
+    func test_resizeFreezesAnchorAndNewNavigationInvalidatesOldMeasurements() {
+        let state = CalendarPresentationState()
+        let owner = UUID()
+        state.activate(owner, domicile: "ANC")
+        state.resize(to: CGSize(width: 600, height: 900), instanceID: owner)
+        let anchor = CalendarViewportAnchor(bidPeriodID: "BP26-06", weekIndex: 3, fraction: 0.4)
+        state.anchor = anchor
+        let oldGeneration = state.layoutGeneration
+        state.resize(to: CGSize(width: 900, height: 600), instanceID: owner)
+        XCTAssertEqual(state.pendingRestoration, anchor)
+        XCTAssertNotEqual(state.layoutGeneration, oldGeneration)
+        let resizedGeneration = state.layoutGeneration
+        state.navigate(to: "BP26-07")
+        XCTAssertNil(state.pendingRestoration)
+        XCTAssertNil(state.anchor)
+        XCTAssertEqual(state.requestedBidPeriodID, "BP26-07")
+        XCTAssertNotEqual(state.layoutGeneration, resizedGeneration)
+        state.cancelCommandsForUserInteraction()
+        XCTAssertNil(state.requestedBidPeriodID)
+    }
+
+    func test_oldCalendarCannotDeactivateOrResizeSuccessor() {
+        let state = CalendarPresentationState()
+        let first = UUID(), second = UUID()
+        state.activate(first, domicile: "ANC")
+        state.anchor = CalendarViewportAnchor(bidPeriodID: "BP26-06", weekIndex: 4, fraction: 0.2)
+        state.activate(second, domicile: "ANC")
+        let generation = state.layoutGeneration
+        state.deactivate(first)
+        state.resize(to: CGSize(width: 10, height: 10), instanceID: first)
+        XCTAssertEqual(state.activeInstanceID, second)
+        XCTAssertEqual(state.layoutGeneration, generation)
+        XCTAssertEqual(state.pendingRestoration, state.anchor)
+    }
+
+    func test_domicileChangeRetiresIncompatiblePresentationIntent() {
+        let state = CalendarPresentationState()
+        let owner = UUID()
+        state.activate(owner, domicile: "ANC")
+        state.anchor = CalendarViewportAnchor(bidPeriodID: "BP26-06", weekIndex: 4, fraction: 0.2)
+        state.pendingRestoration = state.anchor
+        state.navigate(to: "BP26-07")
+        state.activate(owner, domicile: "SDF")
+        XCTAssertNil(state.centeredBidPeriod)
+        XCTAssertNil(state.headerBidPeriod)
+        XCTAssertNil(state.anchor)
+        XCTAssertNil(state.pendingRestoration)
+        XCTAssertNil(state.requestedBidPeriodID)
     }
 }

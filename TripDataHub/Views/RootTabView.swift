@@ -5,9 +5,22 @@ private enum IPhonePrimaryScreen {
     case calendar
 }
 
+enum RosterLayoutPolicy {
+    static func usesExpandedPhoneRoster(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) -> Bool {
+        horizontal == .regular && vertical == .regular
+    }
+}
+
 struct RootTabView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @StateObject private var calendarPresentation = CalendarPresentationState()
+    @State private var rosterDetailSelection: RosterDetailSelection?
+    @State private var selectedRosterTripID: String?
+    @State private var selectedRosterBidPeriodID: String?
+    @State private var rosterScrollTrigger = UUID()
     @AppStorage("auto_fetch_on_open_enabled") private var autoFetchOnOpen = true
     @AppStorage("appearance_mode") private var appearanceModeRawValue = AppearanceMode.system.rawValue
     @AppStorage("app_font_size_option") private var appFontSizeOptionRawValue = AppFontSizeOption.medium.rawValue
@@ -29,37 +42,59 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            ZStack {
-                TimelineTabView(
-                    scrollTrigger: timelineScrollTrigger,
-                    showsAddEventButton: false
-                )
-                .opacity(primaryScreen == .timeline ? 1 : 0)
-                .allowsHitTesting(primaryScreen == .timeline)
-                .accessibilityHidden(primaryScreen != .timeline)
+        GeometryReader { geometry in
+            let expandedRoster = RosterLayoutPolicy.usesExpandedPhoneRoster(
+                horizontal: horizontalSizeClass, vertical: verticalSizeClass
+            )
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    TimelineTabView(scrollTrigger: timelineScrollTrigger, showsAddEventButton: false)
+                        .opacity(!expandedRoster && primaryScreen == .timeline ? 1 : 0)
+                        .allowsHitTesting(!expandedRoster && primaryScreen == .timeline)
+                        .accessibilityHidden(expandedRoster || primaryScreen != .timeline)
 
-                if primaryScreen == .calendar || hasLoadedCalendar {
-                    IPhoneCalendarTabView(selectedTripID: $selectedCalendarTripID)
-                        .opacity(primaryScreen == .calendar ? 1 : 0)
-                        .allowsHitTesting(primaryScreen == .calendar)
-                        .accessibilityHidden(primaryScreen != .calendar)
+                    if expandedRoster {
+                        RosterContentView(
+                            selectedTripID: $selectedRosterTripID, selectedBidPeriodID: $selectedRosterBidPeriodID,
+                            calendarPopupTripID: $selectedCalendarTripID, timelineScrollTrigger: $rosterScrollTrigger,
+                            calendarPresentation: calendarPresentation,
+                            onOpenDetail: { detail in
+                                guard rosterDetailSelection == nil else { return }
+                                rosterDetailSelection = detail
+                            }
+                        )
+                    }
+
+                    if primaryScreen == .calendar || hasLoadedCalendar {
+                        IPhoneCalendarTabView(selectedTripID: $selectedCalendarTripID)
+                            .opacity(!expandedRoster && primaryScreen == .calendar ? 1 : 0)
+                            .allowsHitTesting(!expandedRoster && primaryScreen == .calendar)
+                            .accessibilityHidden(expandedRoster || primaryScreen != .calendar)
+                    }
+                }
+
+                if menuExpanded {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(.spring(duration: 0.22)) { menuExpanded = false }
+                        }
+                }
+
+                floatingMenu
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 24)
+
+                if let tripID = selectedCalendarTripID, expandedRoster || primaryScreen != .calendar {
+                    CalendarTripTimelinePopup(tripID: tripID) { selectedCalendarTripID = nil }
+                        .environmentObject(viewModel)
                 }
             }
-
-            if menuExpanded {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(.spring(duration: 0.22)) { menuExpanded = false }
-                    }
-            }
-
-            floatingMenu
-                .padding(.trailing, 14)
-                .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background((expandedRoster ? Color(.secondarySystemBackground) : Color(.systemBackground)).ignoresSafeArea())
         }
+        .modifier(RosterDetailPresentation(selection: $rosterDetailSelection))
         .sheet(isPresented: Binding(
             get: {
                 viewModel.isShowingLoginSheet
@@ -106,6 +141,15 @@ struct RootTabView: View {
         .onAppear {
 #if DEBUG
             if BrowserImportUITestFixture.isEnabled { showingBrowser = true }
+            if NativeLayoutUITestFixture.isEnabled {
+                switch NativeLayoutUITestFixture.screen {
+                case "menu": menuExpanded = true
+                case "browser": showingBrowser = true
+                case "settings": showingSettings = true
+                case "preview": updateExternalImportPreviewPresentation()
+                default: break
+                }
+            }
 #endif
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: ProfileStorageKeys.lastSeenAt)
             migrateFontSizeDefaultIfNeeded()
@@ -190,6 +234,7 @@ struct RootTabView: View {
             ) {
                 primaryScreen = .timeline
                 timelineScrollTrigger += 1
+                rosterScrollTrigger = UUID()
             }
         ]
         if AppEnvironment.isIPhoneCalendarVisible {
@@ -235,11 +280,13 @@ private struct IPhoneCalendarTabView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @Binding var selectedTripID: String?
     @State private var selectedBidPeriodID: String?
+    @StateObject private var calendarPresentation = CalendarPresentationState()
 
     var body: some View {
         IPadBidPeriodCalendarView(
             selectedTripID: $selectedTripID,
             selectedBidPeriodID: $selectedBidPeriodID,
+            presentationState: calendarPresentation,
             presentationStyle: .iPhone
         )
         // Centered popup scoped to the tapped trip (titled by its Trip Id),

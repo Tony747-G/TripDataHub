@@ -10,11 +10,104 @@ enum BidPeriodCalendarPresentationStyle {
     case iPhone
 }
 
+/// A viewport anchor survives row-height changes; raw scroll offsets do not.
+struct CalendarViewportAnchor: Equatable {
+    let bidPeriodID: String
+    let weekIndex: Int
+    let fraction: CGFloat
+
+    func restoredOffset(rowOrigin: CGFloat, rowHeight: CGFloat, maximumOffset: CGFloat) -> CGFloat {
+        min(max(0, rowOrigin + min(max(fraction, 0), 1) * rowHeight), max(0, maximumOffset))
+    }
+}
+
+@MainActor
+final class CalendarPresentationState: ObservableObject {
+    @Published var centeredBidPeriod: CalendarBidPeriod?
+    @Published var headerBidPeriod: CalendarBidPeriod?
+    @Published var scrollPosition = ScrollPosition(edge: .top)
+    @Published private(set) var layoutGeneration = UUID()
+    @Published private(set) var navigationGeneration = UUID()
+    private(set) var viewportSize: CGSize = .zero
+    private(set) var activeInstanceID: UUID?
+    private(set) var domicile: String?
+    @Published var anchor: CalendarViewportAnchor?
+    @Published var pendingRestoration: CalendarViewportAnchor?
+    @Published var requestedBidPeriodID: String?
+    @Published var navigationIssued = false
+    @Published var restorationIssuedOffset: CGFloat?
+    @Published fileprivate var eventPanelSelection: CalendarEventPanelSelection?
+
+    func activate(_ instanceID: UUID, domicile: String) {
+        if let previous = self.domicile, previous != domicile {
+            centeredBidPeriod = nil
+            headerBidPeriod = nil
+            anchor = nil
+            pendingRestoration = nil
+            requestedBidPeriodID = nil
+            eventPanelSelection = nil
+        }
+        self.domicile = domicile
+        activeInstanceID = instanceID
+        navigationIssued = false
+        restorationIssuedOffset = nil
+        if requestedBidPeriodID == nil { pendingRestoration = anchor }
+        layoutGeneration = UUID()
+    }
+
+    func deactivate(_ instanceID: UUID) {
+        guard activeInstanceID == instanceID else { return }
+        if requestedBidPeriodID == nil, pendingRestoration == nil { pendingRestoration = anchor }
+        activeInstanceID = nil
+    }
+
+    func resize(to size: CGSize, instanceID: UUID) {
+        guard activeInstanceID == instanceID, viewportSize != size else { return }
+        if requestedBidPeriodID == nil, pendingRestoration == nil { pendingRestoration = anchor }
+        viewportSize = size
+        navigationIssued = false
+        restorationIssuedOffset = nil
+        layoutGeneration = UUID()
+    }
+
+    func navigate(to id: String) {
+        anchor = nil
+        pendingRestoration = nil
+        requestedBidPeriodID = id
+        navigationIssued = false
+        restorationIssuedOffset = nil
+        layoutGeneration = UUID()
+        navigationGeneration = UUID()
+    }
+
+    func cancelCommandsForUserInteraction() {
+        guard pendingRestoration != nil || requestedBidPeriodID != nil
+                || navigationIssued || restorationIssuedOffset != nil else { return }
+        pendingRestoration = nil
+        requestedBidPeriodID = nil
+        navigationIssued = false
+        restorationIssuedOffset = nil
+    }
+}
+
+private struct CalendarScrollExtent: Equatable {
+    let measuredViewport: CGSize
+    let contentHeight: CGFloat
+    let contentOffset: CGFloat
+    let maximumOffset: CGFloat
+}
+
 struct IPadBidPeriodCalendarView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @Binding var selectedTripID: String?
     @Binding var selectedBidPeriodID: String?
     let presentationStyle: BidPeriodCalendarPresentationStyle
+    @ObservedObject private var presentationState: CalendarPresentationState
+    private let onOpenDetail: ((RosterDetailSelection) -> Void)?
+    @State private var instanceID = UUID()
+    @State private var latestRows: [IPadVisibleBidPeriod] = []
+    @State private var scrollExtent: CalendarScrollExtent?
+    @State private var scrollPhase: ScrollPhase = .idle
     @AppStorage("pilot_qualification") private var pilotQualificationRawValue = PilotQualification.captain.rawValue
     @AppStorage("bid_transition_timeline_enabled") private var bidTransitionTimelineEnabled = true
     @AppStorage(ProfileStorageKeys.faaMedicalExpiryDate) private var faaMedicalExpiryDate = ""
@@ -22,8 +115,14 @@ struct IPadBidPeriodCalendarView: View {
     @AppStorage(ProfileStorageKeys.chinaVisaExpiryDate) private var chinaVisaExpiryDate = ""
     @AppStorage(OperationalSettings.crewBaseKey) private var crewDomicileRawValue = OperationalSettings.defaultCrewBase.rawValue
 
-    @State private var currentBidPeriod: CalendarBidPeriod? = nil
-    @State private var headerBidPeriod: CalendarBidPeriod? = nil
+    private var currentBidPeriod: CalendarBidPeriod? {
+        get { presentationState.centeredBidPeriod }
+        nonmutating set { presentationState.centeredBidPeriod = newValue }
+    }
+    private var headerBidPeriod: CalendarBidPeriod? {
+        get { presentationState.headerBidPeriod }
+        nonmutating set { presentationState.headerBidPeriod = newValue }
+    }
     @State private var scrollTrigger = UUID()
     // Layout cache: keyed by BP.id. Populated by refreshCalendarLayouts().
     // selectedTripID changes do NOT invalidate the cache.
@@ -33,16 +132,23 @@ struct IPadBidPeriodCalendarView: View {
     @State private var selectedManualOperationalEvent: ManualOperationalEvent?
     @State private var selectedManualPersonalEvent: ManualPersonalEvent?
     @State private var selectedDay: CalendarDaySelection?
-    @State private var selectedEventPanel: CalendarEventPanelSelection?
+    private var selectedEventPanel: CalendarEventPanelSelection? {
+        get { presentationState.eventPanelSelection }
+        nonmutating set { presentationState.eventPanelSelection = newValue }
+    }
 
     init(
         selectedTripID: Binding<String?>,
         selectedBidPeriodID: Binding<String?>,
-        presentationStyle: BidPeriodCalendarPresentationStyle = .iPad
+        presentationState: CalendarPresentationState,
+        presentationStyle: BidPeriodCalendarPresentationStyle = .iPad,
+        onOpenDetail: ((RosterDetailSelection) -> Void)? = nil
     ) {
         _selectedTripID = selectedTripID
         _selectedBidPeriodID = selectedBidPeriodID
+        self.presentationState = presentationState
         self.presentationStyle = presentationStyle
+        self.onOpenDetail = onOpenDetail
     }
 
     // BP date range labels (e.g. "May 17 – Jul 11, 2026") must render the BP's UTC calendar
@@ -64,6 +170,13 @@ struct IPadBidPeriodCalendarView: View {
         f.dateFormat = "yyyy"
         return f
     }()
+
+    private var initialCalendarDate: Date {
+#if DEBUG
+        if NativeLayoutUITestFixture.isEnabled { return NativeLayoutUITestFixture.referenceDate }
+#endif
+        return Date()
+    }
 
     // MARK: Derived data
 
@@ -121,12 +234,20 @@ struct IPadBidPeriodCalendarView: View {
                 let rowHeight = usesCompactPhoneLayout
                     ? 90
                     : max(72, geo.size.height / 8)
-                gridScrollView(rowHeight: rowHeight)
+                gridScrollView(rowHeight: rowHeight, viewportSize: geo.size)
             }
             .background(Color(.systemBackground))
         }
-        .background(Color(.secondarySystemBackground).ignoresSafeArea(edges: .top))
-        .onAppear { loadBidPeriod(for: Date()) }
+        .background(Color(.secondarySystemBackground).ignoresSafeArea())
+        .onAppear {
+            presentationState.activate(instanceID, domicile: domicile)
+            if currentBidPeriod == nil { loadBidPeriod(for: initialCalendarDate) }
+            refreshCalendarLayouts()
+            if presentationState.anchor == nil, let id = currentBidPeriod?.id {
+                presentationState.navigate(to: id)
+            }
+        }
+        .onDisappear { presentationState.deactivate(instanceID) }
         .onChange(of: viewModel.scheduleDataRevision) { _, _ in refreshCalendarLayouts() }
         .onChange(of: viewModel.manualOperationalEvents) { _, _ in refreshCalendarLayouts() }
         .onChange(of: viewModel.manualPersonalEvents) { _, _ in refreshCalendarLayouts() }
@@ -136,15 +257,20 @@ struct IPadBidPeriodCalendarView: View {
         .onChange(of: passportExpiryDate) { _, _ in refreshCalendarLayouts() }
         .onChange(of: chinaVisaExpiryDate) { _, _ in refreshCalendarLayouts() }
         .onChange(of: domicile) { _, _ in
-            loadBidPeriod(for: Date())
+            guard presentationState.activeInstanceID == instanceID else { return }
+            presentationState.activate(instanceID, domicile: domicile)
+            loadBidPeriod(for: initialCalendarDate)
+            if let id = currentBidPeriod?.id { presentationState.navigate(to: id) }
             // The active BP can remain equal across domiciles, so its onChange
             // may not fire. Rebuild timezone-dependent grids and event layers.
             refreshCalendarLayouts()
         }
         .onChange(of: currentBidPeriod) { _, bp in
+            guard presentationState.activeInstanceID == instanceID else { return }
             selectedBidPeriodID = bp?.id
             headerBidPeriod = bp
             refreshCalendarLayouts()
+            if let id = bp?.id { presentationState.navigate(to: id) }
         }
         .sheet(item: $selectedManualOperationalEvent) { event in
             ManualEventDetailSheet(operationalEvent: event)
@@ -237,9 +363,11 @@ struct IPadBidPeriodCalendarView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(currentBidPeriod == nil)
+                .accessibilityLabel("Previous Bid Period")
+                .accessibilityValue(previousBPLabel)
 
                 Button("Today") {
-                    loadBidPeriod(for: Date())
+                    loadBidPeriod(for: initialCalendarDate)
                     scrollTrigger = UUID()
                 }
                 .buttonStyle(.borderedProminent)
@@ -257,6 +385,8 @@ struct IPadBidPeriodCalendarView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(currentBidPeriod == nil)
+                .accessibilityLabel("Next Bid Period")
+                .accessibilityValue(nextBPLabel)
             }
         }
         .padding(.horizontal, 16)
@@ -294,7 +424,7 @@ struct IPadBidPeriodCalendarView: View {
                 Spacer()
 
                 Button("Today") {
-                    loadBidPeriod(for: Date())
+                    loadBidPeriod(for: initialCalendarDate)
                     scrollTrigger = UUID()
                 }
                 .font(.system(size: 11, weight: .semibold))
@@ -338,8 +468,8 @@ struct IPadBidPeriodCalendarView: View {
 
     // MARK: Grid
 
-    private func gridScrollView(rowHeight: CGFloat) -> some View {
-        ScrollViewReader { proxy in
+    private func gridScrollView(rowHeight: CGFloat, viewportSize: CGSize) -> some View {
+        return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 // Trip bars are geometry overlays spanning multiple day columns.
                 // Keep rows eager so every overlay gets a stable parent width and
@@ -373,7 +503,7 @@ struct IPadBidPeriodCalendarView: View {
                         // VStack (not lazy) guarantees this anchor is always
                         // materialized, so proxy.scrollTo(bp.id) reliably lands
                         // at the top of this BP section.
-                        Color.clear.frame(height: 0).id(bp.id)
+                        Color.clear.frame(height: 0).id("calendar.bp.\(bp.id)")
                         ForEach(Array(section.rowRange), id: \.self) { row in
                             rowView(
                                 bidPeriod: bp,
@@ -384,14 +514,10 @@ struct IPadBidPeriodCalendarView: View {
                                 weekIndex: row,
                                 rowHeight: rowHeight
                             )
-                            .background(
-                            GeometryReader { proxy in
-                                Color.clear.preference(
-                                    key: IPadVisibleBidPeriodPreferenceKey.self,
-                                    value: [IPadVisibleBidPeriod(id: bp.id, minY: proxy.frame(in: .named("ipadCalendarScroll")).minY)]
-                                )
-                            }
-                        )
+                            .background(CalendarRowMeasurement(
+                                bidPeriodID: bp.id, weekIndex: row,
+                                viewport: viewportSize, windowID: currentBidPeriod?.id ?? "", domicile: domicile
+                            ))
                         if row < section.rowRange.upperBound - 1 {
                             let isPayPeriodBoundary = hasPayPeriodBoundary(after: row, in: grid)
                             let payPeriodDividerHeight = usesCompactPhoneLayout ? 3.0 : 5.0
@@ -400,58 +526,173 @@ struct IPadBidPeriodCalendarView: View {
                                 .background(isPayPeriodBoundary ? Color(.separator) : Color.clear)
                         }
                     }
-                    Rectangle().fill(Color(.separator)).frame(height: 1)
-                }
-            }
-        }
-            .coordinateSpace(name: "ipadCalendarScroll")
-            .onPreferenceChange(IPadVisibleBidPeriodPreferenceKey.self) { values in
-                guard let currentBidPeriod else { return }
-                let visible = values
-                    .filter { $0.minY <= 8 }
-                    .max { $0.minY < $1.minY }
-                    ?? values.min { abs($0.minY) < abs($1.minY) }
-                if let visible,
-                   let bp = displayedBidPeriodSections.map(\.bidPeriod).first(where: { $0.id == visible.id }),
-                   headerBidPeriod?.id != bp.id {
-                    headerBidPeriod = bp
-                    selectedBidPeriodID = bp.id
-                } else if values.isEmpty {
-                    headerBidPeriod = currentBidPeriod
-                }
-            }
-            // Surrounding BPs are rendered in displayedBidPeriodSections, so the natural
-            // scroll origin would land on the oldest BP. Anchor the initial view
-            // to the active (Today's) BP. Retry loop handles the race between
-            // .task startup and onAppear setting currentBidPeriod.
-            .task {
-                for delay in [50_000_000, 100_000_000, 200_000_000, 400_000_000] as [UInt64] {
-                    try? await Task.sleep(nanoseconds: delay)
-                    guard let id = currentBidPeriod?.id else { continue }
-                    proxy.scrollTo(id, anchor: .top)
-                    return
-                }
-            }
-            .onChange(of: currentBidPeriod?.id) { _, newID in
-                guard let newID else { return }
-                Task {
-                    try? await Task.sleep(nanoseconds: 120_000_000)
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(newID, anchor: .top)
+                        Rectangle().fill(Color(.separator)).frame(height: 1)
                     }
                 }
+                .coordinateSpace(name: "ipadCalendarContent")
+            }
+            .accessibilityIdentifier("roster.calendar.scroll")
+#if DEBUG
+            .modifier(NativeCalendarQAMetadata(value: qaViewportValue))
+#endif
+            .scrollPosition(Binding(
+                get: { presentationState.scrollPosition },
+                set: { position in
+                    guard presentationState.activeInstanceID == instanceID else { return }
+                    presentationState.scrollPosition = position
+                }
+            ))
+            .coordinateSpace(name: "ipadCalendarScroll")
+            .onAppear { presentationState.resize(to: viewportSize, instanceID: instanceID) }
+            .onChange(of: viewportSize) { _, size in
+                presentationState.resize(to: size, instanceID: instanceID)
+            }
+            .onChange(of: presentationState.layoutGeneration) { _, _ in
+                presentationState.resize(to: viewportSize, instanceID: instanceID)
+                updateViewport(latestRows, viewportSize: viewportSize, proxy: proxy)
+            }
+            .onScrollGeometryChange(for: CalendarScrollExtent.self) { geometry in
+                CalendarScrollExtent(
+                    measuredViewport: geometry.containerSize, contentHeight: geometry.contentSize.height,
+                    contentOffset: geometry.contentOffset.y,
+                    // ScrollPosition.scrollTo(y:) clamps to actual content, rather than the
+                    // extra inset space. Row anchors use that same content-point convention.
+                    maximumOffset: max(0, geometry.contentSize.height - geometry.containerSize.height)
+                )
+            } action: { _, extent in
+                // Initial geometry can arrive before the parent's onAppear activates us.
+                // Retain it locally; only updateViewport may mutate the shared presentation.
+                scrollExtent = extent
+            }
+            .onScrollPhaseChange { _, phase in
+                scrollPhase = phase
+                guard presentationState.activeInstanceID == instanceID else { return }
+                if phase == .tracking || phase == .interacting {
+                    presentationState.cancelCommandsForUserInteraction()
+                }
+            }
+            .onPreferenceChange(IPadVisibleBidPeriodPreferenceKey.self) { values in
+                latestRows = values
+                updateViewport(values, viewportSize: viewportSize, proxy: proxy)
+            }
+            .onChange(of: scrollExtent) { _, _ in
+                updateViewport(latestRows, viewportSize: viewportSize, proxy: proxy)
+            }
+            .onChange(of: presentationState.navigationGeneration) { _, _ in
+                updateViewport(latestRows, viewportSize: viewportSize, proxy: proxy)
             }
             .onChange(of: scrollTrigger) { _, _ in
-                guard let id = currentBidPeriod?.id else { return }
-                Task {
-                    try? await Task.sleep(nanoseconds: 120_000_000)
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(id, anchor: .top)
-                    }
-                }
+                guard presentationState.activeInstanceID == instanceID else { return }
+                if let id = currentBidPeriod?.id { presentationState.navigate(to: id) }
             }
         }
     }
+
+    private func updateViewport(_ rows: [IPadVisibleBidPeriod], viewportSize: CGSize, proxy: ScrollViewProxy) {
+        guard presentationState.activeInstanceID == instanceID,
+              presentationState.viewportSize == viewportSize,
+              !rows.isEmpty,
+              rows.allSatisfy({
+                  $0.viewport == viewportSize
+                      && $0.windowID == currentBidPeriod?.id && $0.domicile == domicile
+              }),
+              let extent = scrollExtent,
+              abs(extent.measuredViewport.width - viewportSize.width) <= 1,
+              abs(extent.measuredViewport.height - viewportSize.height) <= 1 else { return }
+        // Reused rows can retain captured render metadata after their native frames change.
+        // Validate the complete physical layout against current native scroll geometry instead.
+        let expectedRows = displayedBidPeriodSections.reduce(into: [String: Set<Int>]()) {
+            $0[$1.id] = Set($1.rowRange)
+        }
+        let measuredRows = Dictionary(grouping: rows, by: \.id).mapValues { Set($0.map(\.weekIndex)) }
+        let expectedHeight = usesCompactPhoneLayout ? 90 : max(72, viewportSize.height / 8)
+        let measuredContentEnd = (rows.map { $0.contentMinY + $0.height }.max() ?? 0) + 1
+        guard rows.count == expectedRows.values.reduce(0, { $0 + $1.count }),
+              measuredRows == expectedRows,
+              abs(extent.contentHeight - measuredContentEnd) <= 2,
+              rows.allSatisfy({
+                  abs($0.height - expectedHeight) <= 1
+                      && abs(($0.contentMinY - $0.minY) - extent.contentOffset) <= 1
+              }) else { return }
+        let isUserInteracting = scrollPhase == .tracking || scrollPhase == .interacting
+        if isUserInteracting { presentationState.cancelCommandsForUserInteraction() }
+        if let requested = presentationState.requestedBidPeriodID {
+            guard let first = rows.first(where: { $0.id == requested && $0.weekIndex == 0 }) else { return }
+            if abs(first.minY) <= 2 {
+                presentationState.requestedBidPeriodID = nil
+                presentationState.navigationIssued = false
+            } else {
+                if !presentationState.navigationIssued {
+                    presentationState.navigationIssued = true
+                    proxy.scrollTo("calendar.bp.\(requested)", anchor: .top)
+                }
+                return
+            }
+        }
+        if let anchor = presentationState.pendingRestoration, !isUserInteracting {
+            guard let row = rows.first(where: { $0.id == anchor.bidPeriodID && $0.weekIndex == anchor.weekIndex }) else { return }
+            let target = anchor.restoredOffset(rowOrigin: row.contentMinY, rowHeight: row.height, maximumOffset: extent.maximumOffset)
+            if abs(extent.contentOffset - target) <= 2 {
+                presentationState.pendingRestoration = nil
+                presentationState.restorationIssuedOffset = nil
+            } else {
+                if presentationState.restorationIssuedOffset.map({ abs($0 - target) > 0.5 }) ?? true {
+                    presentationState.restorationIssuedOffset = target
+                    presentationState.scrollPosition.scrollTo(y: target)
+                }
+                return
+            }
+        }
+        let visible = rows.filter { $0.minY <= 2 }.max { $0.minY < $1.minY }
+            ?? rows.min { abs($0.minY) < abs($1.minY) }
+        guard let visible else { return }
+        let anchor = CalendarViewportAnchor(
+            bidPeriodID: visible.id, weekIndex: visible.weekIndex,
+            fraction: visible.height > 0 ? min(max(-visible.minY / visible.height, 0), 1) : 0
+        )
+        if presentationState.anchor != anchor { presentationState.anchor = anchor }
+        if let bp = displayedBidPeriodSections.map(\.bidPeriod).first(where: { $0.id == visible.id }) {
+            if headerBidPeriod?.id != bp.id { headerBidPeriod = bp }
+            if selectedBidPeriodID != bp.id { selectedBidPeriodID = bp.id }
+        }
+    }
+
+#if DEBUG
+    private var qaViewportValue: String {
+        let anchor = presentationState.anchor
+        let values: [String: Any] = [
+            "centerBP": currentBidPeriod?.id ?? "", "visibleBP": headerBidPeriod?.id ?? "",
+            "anchorBP": anchor?.bidPeriodID ?? "", "week": anchor?.weekIndex ?? -1,
+            "fraction": anchor?.fraction ?? 0, "selectedTrip": selectedTripID ?? "",
+            "restoring": presentationState.pendingRestoration != nil,
+            "navigationPending": presentationState.requestedBidPeriodID != nil,
+            "navigationIssued": presentationState.navigationIssued,
+            "request": presentationState.requestedBidPeriodID ?? "",
+            "rows": latestRows.count,
+            "ownerActive": presentationState.activeInstanceID == instanceID,
+            "rowViewportMatches": !latestRows.isEmpty && latestRows.allSatisfy { $0.viewport == presentationState.viewportSize },
+            "requestedMinY": latestRows.first { $0.id == presentationState.requestedBidPeriodID && $0.weekIndex == 0 }?.minY ?? -9999,
+            "nativeViewportMatches": scrollExtent.map {
+                abs($0.measuredViewport.width - presentationState.viewportSize.width) <= 1
+                    && abs($0.measuredViewport.height - presentationState.viewportSize.height) <= 1
+            } ?? false,
+            "restorationIssuedOffset": presentationState.restorationIssuedOffset ?? -9999,
+            "maximumOffset": scrollExtent?.maximumOffset ?? -9999,
+            "currentOffset": scrollExtent?.contentOffset ?? -9999,
+            "rowDerivedOffset": latestRows.first.map { $0.contentMinY - $0.minY } ?? -9999,
+            "maximumRowOffsetDifference": latestRows.map { abs(($0.contentMinY - $0.minY) - (scrollExtent?.contentOffset ?? -9999)) }.max() ?? -9999,
+            "extentContentHeight": scrollExtent?.contentHeight ?? -9999,
+            "rowsContentEnd": (latestRows.map { $0.contentMinY + $0.height }.max() ?? 0) + 1,
+            "measuredWidth": scrollExtent?.measuredViewport.width ?? -9999,
+            "measuredHeight": scrollExtent?.measuredViewport.height ?? -9999,
+            "anchorRowMinY": latestRows.first { $0.id == presentationState.pendingRestoration?.bidPeriodID && $0.weekIndex == presentationState.pendingRestoration?.weekIndex }?.minY ?? -9999,
+            "anchorRowContentY": latestRows.first { $0.id == presentationState.pendingRestoration?.bidPeriodID && $0.weekIndex == presentationState.pendingRestoration?.weekIndex }?.contentMinY ?? -9999,
+            "anchorRowHeight": latestRows.first { $0.id == presentationState.pendingRestoration?.bidPeriodID && $0.weekIndex == presentationState.pendingRestoration?.weekIndex }?.height ?? -9999
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: values, options: [.sortedKeys]) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+#endif
 
     private func segmentsByDayIndex(
         for trips: [CalendarTrip],
@@ -539,6 +780,7 @@ struct IPadBidPeriodCalendarView: View {
                         ) {
                             selectedTripID = selectedTripID == span.tripID ? nil : span.tripID
                         }
+                        .accessibilityIdentifier("calendar.trip.\(trip.id)")
                         .frame(width: width, height: CalendarDayCell.metrics.laneHeight)
                         .offset(x: x, y: y)
                     } else if let event = manualOperationalEventsBySegmentID[span.tripID] {
@@ -555,11 +797,12 @@ struct IPadBidPeriodCalendarView: View {
                             hasRegression: false,
                             labelFontSize: usesCompactPhoneLayout ? 10 : 12
                         ) {
-                            selectedManualOperationalEvent = event
+                            showManualOperationalEvent(event)
                         }
+                        .accessibilityIdentifier("calendar.manual-operational.\(event.id)")
                         .simultaneousGesture(
                             LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                                selectedManualOperationalEvent = event
+                                showManualOperationalEvent(event)
                             }
                         )
                         .frame(width: width, height: CalendarDayCell.metrics.laneHeight)
@@ -674,7 +917,18 @@ struct IPadBidPeriodCalendarView: View {
     }
 
     private func showManualPersonalEvent(id: UUID) {
-        selectedManualPersonalEvent = viewModel.manualPersonalEvents.first { $0.id == id }
+        guard let event = viewModel.manualPersonalEvents.first(where: { $0.id == id }) else { return }
+        showManualPersonalEvent(event)
+    }
+
+    private func showManualPersonalEvent(_ event: ManualPersonalEvent) {
+        if let onOpenDetail { onOpenDetail(.personal(event)) }
+        else { selectedManualPersonalEvent = event }
+    }
+
+    private func showManualOperationalEvent(_ event: ManualOperationalEvent) {
+        if let onOpenDetail { onOpenDetail(.operational(event)) }
+        else { selectedManualOperationalEvent = event }
     }
 
     private func trips(on day: CalendarDay) -> [CalendarTrip] {
@@ -705,7 +959,7 @@ struct IPadBidPeriodCalendarView: View {
         selectedDay = nil
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 250_000_000)
-            selectedManualOperationalEvent = event
+            showManualOperationalEvent(event)
         }
     }
 
@@ -713,7 +967,7 @@ struct IPadBidPeriodCalendarView: View {
         selectedDay = nil
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 250_000_000)
-            selectedManualPersonalEvent = event
+            showManualPersonalEvent(event)
         }
     }
 
@@ -749,6 +1003,7 @@ struct IPadBidPeriodCalendarView: View {
     }
 
     private func loadBidPeriod(for date: Date) {
+        guard presentationState.activeInstanceID == instanceID else { return }
         currentBidPeriod = bidPeriod(for: date, domicile: domicile)
         headerBidPeriod = currentBidPeriod
         // refreshCalendarLayouts fires via onChange(of: currentBidPeriod)
@@ -779,6 +1034,12 @@ struct IPadBidPeriodCalendarView: View {
         }
         bpLayoutCache = cache
         dayLayerCache = buildDayLayerCache(from: cache)
+        if presentationState.activeInstanceID == instanceID, let panel = selectedEventPanel {
+            let layer = dayLayerCache[panel.day.displayDateKey]
+            let available = (layer?.personalChips ?? []) + (layer?.bidEventChips ?? [])
+            let chips = panel.chips.compactMap { previous in available.first { $0.id == previous.id } }
+            selectedEventPanel = chips.isEmpty ? nil : CalendarEventPanelSelection(day: panel.day, chips: chips)
+        }
     }
 
     private func buildDayLayerCache(from layoutCache: [String: CalendarBPLayout]) -> [String: IPadCalendarDayLayerData] {
@@ -794,6 +1055,7 @@ struct IPadBidPeriodCalendarView: View {
     }
 
     private func navigateToPreviousBP() {
+        guard presentationState.activeInstanceID == instanceID else { return }
         guard let bp = activeHeaderBidPeriod,
               let prev = bidPeriod(for: bp.startDateUTC.addingTimeInterval(-1), domicile: domicile) else { return }
         currentBidPeriod = prev
@@ -801,6 +1063,7 @@ struct IPadBidPeriodCalendarView: View {
     }
 
     private func navigateToNextBP() {
+        guard presentationState.activeInstanceID == instanceID else { return }
         guard let bp = activeHeaderBidPeriod,
               let next = bidPeriod(for: bp.endDateUTC, domicile: domicile) else { return }
         currentBidPeriod = next
@@ -814,7 +1077,37 @@ struct IPadBidPeriodCalendarView: View {
 
 private struct IPadVisibleBidPeriod: Equatable {
     let id: String
+    let weekIndex: Int
     let minY: CGFloat
+    let contentMinY: CGFloat
+    let height: CGFloat
+    let viewport: CGSize
+    let windowID: String
+    let domicile: String
+}
+
+/// Native frames are checked against the active ScrollGeometry sample before use.
+private struct CalendarRowMeasurement: View {
+    let bidPeriodID: String
+    let weekIndex: Int
+    let viewport: CGSize
+    let windowID: String
+    let domicile: String
+
+    var body: some View {
+        GeometryReader { geometry in
+            Color.clear.preference(
+                key: IPadVisibleBidPeriodPreferenceKey.self,
+                value: [IPadVisibleBidPeriod(
+                    id: bidPeriodID, weekIndex: weekIndex,
+                    minY: geometry.frame(in: .named("ipadCalendarScroll")).minY,
+                    contentMinY: geometry.frame(in: .named("ipadCalendarContent")).minY,
+                    height: geometry.size.height, viewport: viewport,
+                    windowID: windowID, domicile: domicile
+                )]
+            )
+        }
+    }
 }
 
 private struct IPadBidPeriodGridSection: Identifiable {
@@ -2221,7 +2514,8 @@ private struct BidPeriodPDFExportView: View {
 #Preview {
     IPadBidPeriodCalendarView(
         selectedTripID: .constant(nil),
-        selectedBidPeriodID: .constant(nil)
+        selectedBidPeriodID: .constant(nil),
+        presentationState: CalendarPresentationState()
     )
     .environmentObject(AppViewModel.shared)
     .frame(height: 600)

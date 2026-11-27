@@ -529,6 +529,7 @@ struct ManualEventAddSheet: View {
                 Section {
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(1...3)
+                        .accessibilityIdentifier("manual.event.notes")
                 }
 
                 if let saveError {

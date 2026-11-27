@@ -8,6 +8,7 @@ struct IPadTimelineSidebarView: View {
     /// no "Timeline" header, no next-report strip, no row selection or delete.
     /// Used by the calendar's trip popup.
     var focusedTripID: String? = nil
+    var onOpenDetail: ((RosterDetailSelection) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var tripSummaryLoadID = UUID()
     @State private var tripSummaries: CrewAccessTripSummaryStore.LoadResult = .empty
@@ -153,7 +154,7 @@ struct IPadTimelineSidebarView: View {
                                                     if focusedTripID == nil {
                                                         selectedTripID = tripID
                                                     }
-                                                    selectedFlightLeg = leg
+                                                    showFlightLeg(leg)
                                                 }
                                             )
                                             .overlay(alignment: .leading) {
@@ -230,11 +231,11 @@ struct IPadTimelineSidebarView: View {
                                         .id("ipad.manual-operational.\(event.id.uuidString)")
                                         .contentShape(Rectangle())
                                         .onTapGesture {
-                                            selectedManualOperationalEvent = event
+                                            showOperationalEvent(event)
                                         }
                                         .simultaneousGesture(
                                             LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                                                selectedManualOperationalEvent = event
+                                                showOperationalEvent(event)
                                             }
                                         )
                                     }
@@ -391,6 +392,16 @@ struct IPadTimelineSidebarView: View {
                 )
             }
         }
+    }
+
+    private func showFlightLeg(_ leg: TripLeg) {
+        if let onOpenDetail { onOpenDetail(.flight(leg)) }
+        else { selectedFlightLeg = leg }
+    }
+
+    private func showOperationalEvent(_ event: ManualOperationalEvent) {
+        if let onOpenDetail { onOpenDetail(.operational(event)) }
+        else { selectedManualOperationalEvent = event }
     }
 
     /// Layover中→Layoverカード、Trip先頭（未開始）→Trip summaryカード、
@@ -840,6 +851,9 @@ struct CalendarTripTimelinePopup: View {
     @State private var isExportingTripJSON = false
 
     private static let maxTimelineHeight: CGFloat = 530
+    private static let headerControlSize: CGFloat = 44
+    private static let headerVerticalPadding: CGFloat = 12
+    private static let verticalMargin: CGFloat = 40
 
     private var tripDisplayID: String {
         tripID.split(separator: "|").last.map(String.init) ?? tripID
@@ -854,60 +868,68 @@ struct CalendarTripTimelinePopup: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { onDismiss() }
+        GeometryReader { geometry in
+            let headerHeight = Self.headerControlSize + 2 * Self.headerVerticalPadding + 1
+            let availableTimelineHeight = max(0, geometry.size.height - 2 * Self.verticalMargin - headerHeight)
+            ZStack {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { onDismiss() }
 
-            VStack(spacing: 0) {
-                HStack {
-                    Text("Trip Id: \(tripDisplayID)")
-                        .font(.system(size: 16, weight: .bold))
-                    Spacer()
-                    Button {
-                        Task { await exportTripJSON() }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 18, weight: .semibold))
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Trip Id: \(tripDisplayID)")
+                            .font(.system(size: 16, weight: .bold))
+                        Spacer()
+                        Button {
+                            Task { await exportTripJSON() }
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: Self.headerControlSize, height: Self.headerControlSize)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isExportingTripJSON)
+                        .accessibilityLabel("Export Trip JSON")
+                        Button {
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 21))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: Self.headerControlSize, height: Self.headerControlSize)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isExportingTripJSON)
-                    .accessibilityLabel("Export Trip JSON")
-                    Button {
-                        onDismiss()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 21))
-                            .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, Self.headerVerticalPadding)
+                    Divider()
+
+                    IPadTimelineSidebarView(
+                        selectedTripID: $unusedSelection,
+                        scrollToDefaultTrigger: $scrollTrigger,
+                        focusedTripID: tripID
+                    )
+                    .environmentObject(viewModel)
+                    .onPreferenceChange(FocusedTimelineContentHeightKey.self) { height in
+                        timelineContentHeight = height
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close")
+                    .frame(height: min(timelineHeight, availableTimelineHeight))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                Divider()
-
-                IPadTimelineSidebarView(
-                    selectedTripID: $unusedSelection,
-                    scrollToDefaultTrigger: $scrollTrigger,
-                    focusedTripID: tripID
+                .frame(maxWidth: 460)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(.systemBackground))
+                        .shadow(color: .black.opacity(0.24), radius: 20, y: 8)
                 )
-                .environmentObject(viewModel)
-                .onPreferenceChange(FocusedTimelineContentHeightKey.self) { height in
-                    timelineContentHeight = height
-                }
-                .frame(height: timelineHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 24)
+                .padding(.vertical, Self.verticalMargin)
             }
-            .frame(maxWidth: 460)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(.systemBackground))
-                    .shadow(color: .black.opacity(0.24), radius: 20, y: 8)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.horizontal, 24)
-            .padding(.vertical, 40)
         }
 #if canImport(UIKit)
         .sheet(item: $tripJSONExportOutput, onDismiss: removeTripJSONExportFile) { output in

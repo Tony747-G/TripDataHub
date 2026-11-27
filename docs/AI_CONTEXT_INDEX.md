@@ -34,6 +34,11 @@ This is the routing layer for AI sessions working on TripDataHub. It tells you w
 - `docs/MANUAL_EVENTS_LAYER_ARCHITECTURE.md`
 - `docs/ADR/ADR-002-utc-source-of-truth.md`
 
+## If Touching Native Adaptive Layout or Duo Presentation
+
+- `docs/PHASE1C_NATIVE_LAYOUT.md` — layout matrix, state ownership, native safe areas, and visual QA evidence
+- `docs/INVARIANTS.md`
+
 ## If Touching Flight State / Countdown / Home Widget / Notification
 
 - `docs/INVARIANTS.md` — especially INV-013 through INV-018

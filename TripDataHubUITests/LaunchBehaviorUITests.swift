@@ -167,3 +167,267 @@ final class BrowserImportInteractionUITests: XCTestCase {
         }
     }
 }
+
+/// Captures actual device layouts. Native Device Hub pose changes happen outside this test;
+/// launch flags select synthetic content/appearance only, never geometry or size classes.
+final class NativeLayoutCaptureUITests: XCTestCase {
+    override func setUpWithError() throws { continueAfterFailure = false }
+
+    func test_capturePrincipalScreensLight() { capturePrincipalScreens(dark: false) }
+    func test_capturePrincipalScreensDark() { capturePrincipalScreens(dark: true) }
+
+    private func frameData(_ rect: CGRect) -> [String: Double] {
+        ["x": Double(rect.minX), "y": Double(rect.minY), "width": Double(rect.width), "height": Double(rect.height)]
+    }
+
+    private func capturePrincipalScreens(dark: Bool) {
+        let appearance = dark ? "dark" : "light"
+        for screen in ["roster", "menu", "browser", "preview", "settings"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["UITEST_NATIVE_LAYOUT_QA", "UITEST_LOGGED_OUT_VERIFIED",
+                                   dark ? "UITEST_LAYOUT_DARK" : "UITEST_LAYOUT_LIGHT",
+                                   "UITEST_LAYOUT_SCREEN_" + screen.uppercased()]
+            app.launch()
+            let ready: XCUIElement
+            switch screen {
+            case "browser": ready = app.buttons["Parent interaction"]
+            case "preview": ready = app.navigationBars["Import Preview"]
+            case "settings": ready = app.staticTexts["Settings"].firstMatch
+            case "menu": ready = app.buttons["Close Menu"]
+            default: ready = app.buttons["Open Menu"]
+            }
+            XCTAssertTrue(ready.waitForExistence(timeout: 15), "Native QA surface: " + screen)
+            if screen == "roster" || screen == "menu" {
+                let populated: XCUIElement
+                if app.buttons["Previous Bid Period"].exists {
+                    populated = app.buttons.matching(NSPredicate(format: "identifier CONTAINS %@", "VQA101")).firstMatch
+                } else {
+                    populated = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "VQA101")).firstMatch
+                }
+                XCTAssertTrue(populated.waitForExistence(timeout: 15), "Synthetic Trip must be rendered before capture")
+                if screen == "roster" {
+                    let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: populated)
+                    wait(for: [visible], timeout: 15)
+                }
+            }
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "native-" + appearance + "-" + screen
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            var controls: [[String: Any]] = []
+            for label in ["Open Menu", "Close Menu", "Timeline", "Browser", "Add Event", "Settings", "Import", "Replace Trip", "Cancel", "Not Now", "Parent interaction"] {
+                let button = app.buttons[label].firstMatch
+                if button.exists {
+                    controls.append(["label": label, "hittable": button.isHittable, "frame": frameData(button.frame)])
+                }
+            }
+            let report: [String: Any] = ["screen": screen, "appearance": appearance,
+                                       "appFrame": frameData(app.frame), "controls": controls]
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                let metrics = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+                metrics.name = "native-" + appearance + "-" + screen + "-controls"
+                metrics.lifetime = .keepAlways
+                add(metrics)
+            }
+            app.terminate()
+        }
+    }
+}
+
+final class RosterContinuityUITests: XCTestCase {
+    func test_iPadCalendarPreservesUnsavedManualEditorThroughRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Expanded Calendar editor continuity regression")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_NATIVE_LAYOUT_QA", "UITEST_LOGGED_OUT_VERIFIED", "UITEST_LAYOUT_LIGHT", "UITEST_LAYOUT_SCREEN_ROSTER", "UITEST_LAYOUT_EDITABLE_DRAFTS"]
+        app.launch()
+        let event = app.buttons["calendar.manual-operational.00000000-0000-0000-0000-000000000001"].firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 15))
+        event.tap()
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 10))
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(app.navigationBars["Edit Event"].waitForExistence(timeout: 10))
+        let notes = app.descendants(matching: .any)["manual.event.notes"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        notes.tap()
+        notes.typeText("UNSAVED-NATIVE-QA")
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(app.navigationBars["Edit Event"].waitForExistence(timeout: 10))
+            XCTAssertEqual(notes.value as? String, "UNSAVED-NATIVE-QA")
+            keepScreenshot("Unsaved Calendar editor after rotation " + String(orientation.rawValue))
+        }
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Edit"].waitForNonExistence(timeout: 5))
+        event.tap()
+        XCTAssertTrue(app.buttons["Edit"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["UNSAVED-NATIVE-QA"].exists, "A fresh model-backed detail must retain unchanged notes after Cancel")
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(app.navigationBars["Edit Event"].waitForExistence(timeout: 5))
+        XCTAssertNotEqual(notes.value as? String, "UNSAVED-NATIVE-QA")
+        app.buttons["Cancel"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+    }
+
+    func test_iPadSidebarPreservesUnsavedFlightLogThroughRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Expanded Sidebar draft continuity regression")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_NATIVE_LAYOUT_QA", "UITEST_LOGGED_OUT_VERIFIED", "UITEST_LAYOUT_LIGHT", "UITEST_LAYOUT_SCREEN_ROSTER"]
+        app.launch()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "100"))
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "Synthetic expanded Roster before Flight Log selection"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+        let visibleRow = expectation(for: NSPredicate { _, _ in rows.allElementsBoundByIndex.contains { $0.isHittable } }, evaluatedWith: nil)
+        wait(for: [visibleRow], timeout: 15)
+        let flightRow = try XCTUnwrap(rows.allElementsBoundByIndex.first { $0.isHittable })
+        flightRow.tap()
+        XCTAssertTrue(app.navigationBars["Flight Log"].waitForExistence(timeout: 10))
+        let registration = app.textFields["Aircraft registration"]
+        XCTAssertTrue(registration.waitForExistence(timeout: 5))
+        registration.tap()
+        registration.typeText("NQA123")
+        XCTAssertEqual(registration.value as? String, "NQA123")
+        keepScreenshot("Unsaved Flight Log before Sidebar removal")
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertTrue(app.navigationBars["Flight Log"].waitForExistence(timeout: 10))
+            XCTAssertEqual(registration.value as? String, "NQA123", "Rotation must retain the live unsaved draft")
+            keepScreenshot("Unsaved Flight Log after rotation " + String(orientation.rawValue))
+        }
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Flight Log"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(flightRow.isHittable)
+        flightRow.tap()
+        XCTAssertTrue(app.navigationBars["Flight Log"].waitForExistence(timeout: 5))
+        XCTAssertNotEqual(registration.value as? String, "NQA123", "Close must leave the model registration unchanged without Save")
+        app.buttons["Close"].firstMatch.tap()
+    }
+
+    func test_iPadCalendarPreservesNonCurrentWeekAndTripThroughRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad rotation regression; Duo fold continuity is verified in native Device Hub.")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_NATIVE_LAYOUT_QA", "UITEST_LOGGED_OUT_VERIFIED", "UITEST_LAYOUT_LIGHT", "UITEST_LAYOUT_SCREEN_ROSTER"]
+        app.launch()
+        let calendar = app.scrollViews["roster.calendar.scroll"].firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 15))
+        waitForState(calendar) { !$0.isEmpty && ($0["navigationPending"] as? Bool) == false && ($0["week"] as? Int ?? -1) >= 0 }
+        let initialPeriod = viewportState(calendar)["centerBP"] as? String
+        app.buttons["Previous Bid Period"].tap()
+        waitForState(calendar) { ($0["centerBP"] as? String) == "BP26-06" && ($0["navigationPending"] as? Bool) == false }
+        let start = calendar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let end = calendar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        waitForState(calendar) { ($0["anchorBP"] as? String) == "BP26-06" && ($0["week"] as? Int ?? -1) >= 1 }
+        let previousTrip = app.buttons.matching(NSPredicate(format: "identifier CONTAINS %@", "VQA606")).firstMatch
+        XCTAssertTrue(previousTrip.isHittable)
+        previousTrip.tap()
+        waitForState(calendar) { ($0["selectedTrip"] as? String)?.contains("VQA606") == true }
+        let before = viewportState(calendar)
+        keepScreenshot("Non-current Calendar and selected Trip before rotation")
+
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            waitForState(calendar) { state in
+                self.viewport(state, matches: orientation)
+                    && state["anchorBP"] as? String == before["anchorBP"] as? String
+                    && state["week"] as? Int == before["week"] as? Int
+                    && state["selectedTrip"] as? String == before["selectedTrip"] as? String
+                    && state["restoring"] as? Bool == false
+                    && abs((state["fraction"] as? Double ?? -1) - (before["fraction"] as? Double ?? 0)) < 0.04
+            }
+            XCTAssertTrue(app.buttons["Close"].firstMatch.isHittable)
+            keepScreenshot("Calendar state after rotation " + String(orientation.rawValue))
+        }
+        app.buttons["Close"].firstMatch.tap()
+        app.buttons["Next Bid Period"].tap(withNumberOfTaps: 2, numberOfTouches: 1)
+        app.buttons["Previous Bid Period"].tap()
+        app.buttons["Today"].firstMatch.tap()
+        waitForState(calendar) { state in
+            state["centerBP"] as? String == initialPeriod && state["navigationPending"] as? Bool == false
+        }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier CONTAINS %@", "VQA101")).firstMatch.isHittable)
+
+        for _ in 0..<4 { calendar.swipeUp(velocity: .fast) }
+        waitForState(calendar) { state in
+            state["navigationPending"] as? Bool == false && state["restoring"] as? Bool == false
+                && abs((state["currentOffset"] as? Double ?? -9999) - (state["maximumOffset"] as? Double ?? 0)) <= 2
+        }
+        let edgeState = viewportState(calendar)
+        let endAnchor = edgeState["anchorBP"] as? String
+        XCTAssertNotEqual(endAnchor, initialPeriod, "exercise the end of the rendered BP window")
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            waitForState(calendar) { state in
+                self.viewport(state, matches: orientation)
+                    && state["anchorBP"] as? String == endAnchor
+                    && state["week"] as? Int == edgeState["week"] as? Int
+                    && state["restoring"] as? Bool == false
+                    && abs((state["fraction"] as? Double ?? -1) - (edgeState["fraction"] as? Double ?? 0)) < 0.04
+            }
+        }
+        keepScreenshot("Calendar restoration at the end of content")
+        app.buttons["Today"].firstMatch.tap()
+        waitForState(calendar) { $0["centerBP"] as? String == initialPeriod && $0["navigationPending"] as? Bool == false }
+
+        let longTrip = app.buttons.matching(NSPredicate(format: "identifier CONTAINS %@", "VQA900")).firstMatch
+        XCTAssertTrue(longTrip.isHittable)
+        longTrip.tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThanOrEqual(close.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 44)
+        XCTAssertTrue(app.buttons["Export Trip JSON"].isHittable)
+        keepScreenshot("Long Trip popup bounded in landscape")
+    }
+
+    private func viewportState(_ calendar: XCUIElement) -> [String: Any] {
+        guard let value = calendar.value as? String,
+              let data = value.data(using: .utf8),
+              let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return state
+    }
+
+    private func waitForState(_ calendar: XCUIElement, condition: @escaping ([String: Any]) -> Bool) {
+        let ready = expectation(for: NSPredicate { _, _ in
+            let state = self.viewportState(calendar)
+            return state["nativeViewportMatches"] as? Bool == true
+                && (state["maximumRowOffsetDifference"] as? Double ?? .infinity) <= 1
+                && condition(state)
+        }, evaluatedWith: nil)
+        let result = XCTWaiter.wait(for: [ready], timeout: 15)
+        if result != .completed {
+            let diagnostic = XCTAttachment(string: String(describing: viewportState(calendar)))
+            diagnostic.name = "Calendar state at unmet continuity condition"
+            diagnostic.lifetime = .keepAlways
+            add(diagnostic)
+        }
+        XCTAssertEqual(result, .completed, "Calendar state: \(viewportState(calendar))")
+    }
+
+    private func viewport(_ state: [String: Any], matches orientation: UIDeviceOrientation) -> Bool {
+        guard let width = state["measuredWidth"] as? Double,
+              let height = state["measuredHeight"] as? Double else { return false }
+        return orientation.isLandscape ? width > height : height > width
+    }
+
+    private func keepScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

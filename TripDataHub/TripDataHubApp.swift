@@ -91,5 +91,10 @@ private struct AppRootView: View {
         .task {
             await viewModel.prepareFlightCountdownPresentationForLaunch()
         }
+#if DEBUG
+        .overlay {
+            if NativeLayoutUITestFixture.isEnabled { NativeLayoutMetricsProbe() }
+        }
+#endif
     }
 }

@@ -27,7 +27,7 @@ struct BrowserTabView: View {
 
     private var portalURL: URL {
 #if DEBUG
-        if BrowserImportUITestFixture.isEnabled { return URL(string: "https://synthetic.invalid/")! }
+        if BrowserImportUITestFixture.usesLocalServices { return URL(string: "https://synthetic.invalid/")! }
 #endif
         return URL(string: "https://fltops-portal.ups.com/")!
     }

@@ -331,7 +331,7 @@ struct LogTenExportOutput: Identifiable, Sendable {
 final class AppViewModel: ObservableObject {
     static let shared: AppViewModel = {
 #if DEBUG
-        if BrowserImportUITestFixture.isEnabled {
+        if BrowserImportUITestFixture.usesLocalServices {
             return BrowserImportUITestFixture.makeViewModel()
         }
 #endif
