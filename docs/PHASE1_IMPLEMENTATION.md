@@ -108,12 +108,30 @@ The final full result is `Phase1B-Full-v2.xcresult` in the evidence directory ab
 checks that import summaries retain monthly display labels rather than exposing the new internal
 container IDs. The original full result is retained separately as `Phase1B-Full.xcresult`.
 
-## Remaining phase gates
+## Native presentation and identity-consumer follow-up
+
+The combined V7 tree adds the approved native Duo matrix and stable Calendar/editor ownership,
+and completes exact Timeline action selection and Scheduled-context metadata lookups. No source
+format, CloudKit schema, duty-overlap policy, orientation or scene declaration changes are made.
+The consumer patch, popup observation waiter and three-way integration passed independent source
+review. Combined automated verification passed: focused 79 (one private skip), full app units
+782 (one private skip), phone UI 11 (four iPad-only skips), parser 53, ordinary iPad smoke and
+three Roster continuity cases repeated three times, including fresh-model Cancel/Close checks.
+Final native state and visual gates also passed: 80 principal Before/After comparisons,
+22 matched extras and 28 additional state captures, including natural Duo long-popup folding,
+complete final-leg access and 44-point actions in both appearances. Source stayed frozen V7.
+Local consumer follow-up: `ae9e0247592668edb480fdfb7bf135013f983ccc`. Native source: `5f430399932ca4911c15ed918b070a19bb0f80f7`.
+
+See `docs/PHASE1C_NATIVE_LAYOUT.md` for the maintained native contract and
+`docs/PHASE1_FINAL_REPORT.md` for the current twelve-part report and acceptance status.
+
+## Remaining acceptance gates
 
 The original authenticated CrewAccess WKWebView freeze remains unconfirmed. Phase 1B’s local
 interaction regression does not establish that this reported provider-specific failure is fixed.
 
-Phase 1C must preserve the existing orientation and scene configuration, reuse the iPad Calendar
-and 30/70 split, preserve BP/anchor/selection/data, and include full native-layout before/after
-visual inspection across the six approved device/pose configurations in Light and Dark Mode.
-Simulator evidence does not replace physical-device or authenticated CrewAccess acceptance.
+Phase 1C preserved orientation/scene configuration, reused the iPad Calendar and 30/70 split,
+and verified BP/anchor/selection/data, editable drafts and root/Browser/Preview continuity.
+Before/After inspection covers the six approved configurations plus outer/standard-phone
+landscape in both appearances. Physical-device and authenticated CrewAccess acceptance remain
+open, together with human approval before remote delivery, merge, deployment or release.

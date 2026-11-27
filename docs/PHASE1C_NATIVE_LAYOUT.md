@@ -195,7 +195,8 @@ The synthetic popup's about:blank/loading label does not establish real provider
 
 Final evidence is `native-layout/checkpoints/after-v7/final-native-qa-pass.json`, the principal
 combined review, matched-extra review, capture manifests and installed-bundle verification.
-All six task-created Simulators were shut down gracefully after QA, preserving devices/data;
-the temporary keep-awake assertion was stopped. Simulator/local verification does not establish
+All six task-created Simulators are Shutdown after QA: three running QA devices were stopped
+gracefully and three were already stopped. Devices/data are preserved; the temporary keep-awake
+assertion was stopped. Simulator/local verification does not establish
 physical Duo acceptance or resolution of the authenticated CrewAccess WKWebView freeze. The
 preexisting personal-editor initial End-time discrepancy remains recorded in the final report.
