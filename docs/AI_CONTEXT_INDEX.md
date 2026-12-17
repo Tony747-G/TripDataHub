@@ -20,6 +20,9 @@ This is the routing layer for AI sessions working on TripDataHub. It tells you w
 - `docs/ADR/ADR-003-crewaccess-file-cloudkit-sync.md`
 - `docs/RCA_SEQUENTIAL_IMPORT_FAILURE.md` — sequential in-app Browser import popup leak RCA
 - `docs/RCA_V2_IMPORT_PREVIEW_STUCK.md` — bidirectional Preview dismissal and CrewAccess report-window teardown RCA
+- `docs/CREWACCESS_BROWSER_DIAGNOSTICS.md` — opt-in post-import input/presentation diagnostics and authenticated physical acceptance
+- `docs/RELEASE_1_4_0_95.md` — scoped implementation, screenshots, verification and remaining physical gates
+- `docs/FOLLOW_UPS.md` F-10 — stale Browser review-status label, a separate minor UI defect; no demonstrated freeze causality
 - `docs/SWE_INSTRUCTION_POPUP_LIFECYCLE.md` — coordinator-owned popup teardown scope and T-26 through T-28
 - `TripDataHub/Services/AppGroupImportHandoff.swift`
 - `TripDataHub/Services/CrewAccessPDFImportService.swift`
@@ -37,6 +40,7 @@ This is the routing layer for AI sessions working on TripDataHub. It tells you w
 ## If Touching Native Adaptive Layout or Duo Presentation
 
 - `docs/PHASE1C_NATIVE_LAYOUT.md` — layout matrix, state ownership, native safe areas, and visual QA evidence
+- `docs/DUO_CALENDAR_CONTRAST.md` — expanded-phone Dark Mode boundary styles and geometry-preservation checks
 - `docs/INVARIANTS.md`
 
 ## If Touching Flight State / Countdown / Home Widget / Notification

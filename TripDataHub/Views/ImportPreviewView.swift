@@ -222,7 +222,8 @@ struct ImportPreviewView: View {
             }
         }
         .navigationTitle("Import Preview")
-        .interactiveDismissDisabled(viewModel.isPendingImportConfirmationInProgress)
+        // A swipe would hide the Preview but leave its import pending, which blocks every later import.
+        .interactiveDismissDisabled(viewModel.pendingImport != nil)
         .onChange(of: viewModel.pendingImport?.id) { _, _ in
             replacementConfirmation = nil
         }

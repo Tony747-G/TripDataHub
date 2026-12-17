@@ -106,10 +106,12 @@ private struct CalendarScrollExtent: Equatable {
 
 struct IPadBidPeriodCalendarView: View {
     @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var selectedTripID: String?
     @Binding var selectedBidPeriodID: String?
     let presentationStyle: BidPeriodCalendarPresentationStyle
     private let previousBidPeriodCount: Int
+    private let emphasizesDarkBoundaries: Bool
     @ObservedObject private var presentationState: CalendarPresentationState
     private let onOpenDetail: ((RosterDetailSelection) -> Void)?
     @State private var instanceID = UUID()
@@ -153,6 +155,7 @@ struct IPadBidPeriodCalendarView: View {
         presentationState: CalendarPresentationState,
         presentationStyle: BidPeriodCalendarPresentationStyle = .iPad,
         previousBidPeriodCount: Int = 1,
+        emphasizesDarkBoundaries: Bool = false,
         onOpenDetail: ((RosterDetailSelection) -> Void)? = nil
     ) {
         _selectedTripID = selectedTripID
@@ -160,6 +163,7 @@ struct IPadBidPeriodCalendarView: View {
         self.presentationState = presentationState
         self.presentationStyle = presentationStyle
         self.previousBidPeriodCount = previousBidPeriodCount
+        self.emphasizesDarkBoundaries = emphasizesDarkBoundaries
         self.onOpenDetail = onOpenDetail
     }
 
@@ -505,6 +509,36 @@ struct IPadBidPeriodCalendarView: View {
 
     // MARK: Grid
 
+    private enum Boundary {
+        case date, week, payPeriod, bidPeriod
+
+        var darkColor: Color {
+            switch self {
+            case .date: return Color(white: 0.42)
+            case .week: return Color(white: 0.46)
+            case .payPeriod: return Color(white: 0.58)
+            case .bidPeriod: return Color(white: 0.70)
+            }
+        }
+    }
+
+    private var usesEmphasizedBoundaries: Bool {
+        emphasizesDarkBoundaries && colorScheme == .dark
+    }
+
+    private func boundaryColor(_ boundary: Boundary) -> Color {
+        usesEmphasizedBoundaries ? boundary.darkColor : Color(.separator)
+    }
+
+    // Overlay the existing Divider so its native measured dimensions do not change.
+    private func calendarDivider(_ boundary: Boundary) -> some View {
+        Divider().overlay {
+            if usesEmphasizedBoundaries {
+                boundary.darkColor.allowsHitTesting(false)
+            }
+        }
+    }
+
     private func gridScrollView(rowHeight: CGFloat, viewportSize: CGSize) -> some View {
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -512,7 +546,7 @@ struct IPadBidPeriodCalendarView: View {
                 // Keep rows eager so every overlay gets a stable parent width and
                 // scrollTo can always materialize the requested BP anchor.
                 VStack(spacing: 0) {
-                    Rectangle().fill(Color(.separator)).frame(height: 1)
+                    Rectangle().fill(boundaryColor(.week)).frame(height: 1)
                     ForEach(Array(displayedBidPeriodSections.enumerated()), id: \.element.id) { sectionIndex, section in
                         let bp = section.bidPeriod
                         let layout = bpLayoutCache[bp.id]
@@ -531,10 +565,10 @@ struct IPadBidPeriodCalendarView: View {
                             let events = visibleManualOperationalEvents(in: bp, events: viewModel.manualOperationalEvents)
                             return Dictionary(uniqueKeysWithValues: events.map { (manualOperationalSegmentID(for: $0), $0) })
                         }()
-                        // Thick divider between BP sections (thicker than PP boundary).
+                        // Retain the existing four-point BP boundary geometry.
                         if sectionIndex > 0 {
                             Rectangle()
-                                .fill(Color(.separator))
+                                .fill(boundaryColor(.bidPeriod))
                                 .frame(height: 4)
                         }
                         // VStack (not lazy) guarantees this anchor is always
@@ -559,12 +593,12 @@ struct IPadBidPeriodCalendarView: View {
                         if row < section.rowRange.upperBound - 1 {
                             let isPayPeriodBoundary = hasPayPeriodBoundary(after: row, in: grid)
                             let payPeriodDividerHeight = usesCompactPhoneLayout ? 3.0 : 5.0
-                            Divider()
+                            calendarDivider(isPayPeriodBoundary ? .payPeriod : .week)
                                 .frame(height: isPayPeriodBoundary ? payPeriodDividerHeight : 1)
-                                .background(isPayPeriodBoundary ? Color(.separator) : Color.clear)
+                                .background(isPayPeriodBoundary ? boundaryColor(.payPeriod) : Color.clear)
                         }
                     }
-                        Rectangle().fill(Color(.separator)).frame(height: 1)
+                        Rectangle().fill(boundaryColor(.week)).frame(height: 1)
                     }
                 }
                 .coordinateSpace(name: "ipadCalendarContent")
@@ -785,7 +819,7 @@ struct IPadBidPeriodCalendarView: View {
                                 usesCompactPhoneLayout: usesCompactPhoneLayout
                             )
                                 .frame(maxWidth: .infinity)
-                            if col < 6 { Divider() }
+                            if col < 6 { calendarDivider(.date) }
                         }
                     }
                 }

@@ -134,6 +134,58 @@ final class LaunchBehaviorUITests: XCTestCase {
 }
 
 final class BrowserImportInteractionUITests: XCTestCase {
+
+    func test_threeDistinctImportsAndReplacementsRetainScrollingAndNavigation() throws {
+        try exerciseDistinctTrips(diagnostics: false)
+    }
+
+    func test_diagnosticsObserveCancellationAndThreeDistinctImportReplaceCycles() throws {
+        throw XCTSkip("Requires the explicitly compiled browser diagnostic build")
+    }
+
+    private func exerciseDistinctTrips(diagnostics: Bool) throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_LOGGED_OUT_VERIFIED", "UITEST_LOCAL_BROWSER_IMPORT", "UITEST_BROWSER_DISTINCT_TRIPS"]
+        if diagnostics { app.launchArguments.append("TDH_BROWSER_DIAGNOSTICS") }
+        app.launch()
+        let parent = app.buttons["Parent interaction"]
+        XCTAssertTrue(parent.waitForExistence(timeout: 15))
+        var deliveries = 0
+        if diagnostics {
+            app.buttons["Import Trip A"].tap()
+            deliveries += 1
+            XCTAssertTrue(app.navigationBars["Import Preview"].waitForExistence(timeout: 20))
+            app.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Import Preview"].waitForNonExistence(timeout: 10))
+        }
+        for (round, trip) in ["A", "B", "C", "A", "B", "C"].enumerated() {
+            app.buttons["Import Trip " + trip].tap()
+            deliveries += 1
+            XCTAssertTrue(app.navigationBars["Import Preview"].waitForExistence(timeout: 20))
+            if round < 3 {
+                XCTAssertTrue(app.buttons["Import"].waitForExistence(timeout: 5))
+                app.buttons["Import"].tap()
+            } else {
+                app.buttons["Replace Trip"].firstMatch.tap()
+                XCTAssertTrue(app.alerts["Replace Existing Trip?"].waitForExistence(timeout: 5))
+                app.alerts["Replace Existing Trip?"].buttons["Replace Trip"].tap()
+            }
+            XCTAssertTrue(app.navigationBars["Import Preview"].waitForNonExistence(timeout: 20))
+            XCTAssertTrue(parent.isHittable)
+            parent.tap()
+            XCTAssertTrue(app.staticTexts["Parent clicks: \(round + 1)"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Imports requested: \(deliveries)"].exists)
+            let bottom = app.buttons["Bottom interaction"]
+            for _ in 0..<5 where !bottom.isHittable { app.webViews.firstMatch.swipeUp() }
+            XCTAssertTrue(bottom.isHittable, "Actual WK scrolling must reach the bottom control")
+            bottom.tap()
+            app.links["Return to top"].tap()
+            XCTAssertTrue(parent.isHittable, "Anchor navigation must return to the same parent page")
+            XCTAssertTrue(app.staticTexts["Scroll clicks: \(round + 1)"].exists)
+        }
+    }
+
     func test_parentRespondsAfterNewImportAndTwoReplacementsWithoutReload() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -164,6 +216,77 @@ final class BrowserImportInteractionUITests: XCTestCase {
             capture.name = "Local WKWebView interaction after import \(round)"
             capture.lifetime = .keepAlways
             add(capture)
+        }
+    }
+
+    /// A swipe used to hide the Preview without ending its import, so the next import was refused.
+    /// Each later Preview appearing proves that the explicit choice before it really ended that import.
+    func test_pendingPreviewCannotBeSwipedAwayAndEveryExplicitChoiceStillWorks() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_LOGGED_OUT_VERIFIED", "UITEST_LOCAL_BROWSER_IMPORT"]
+        app.launch()
+        let button = app.buttons["Import synthetic trip"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        // XCUITest can report a stale position for page content once a sheet has covered it.
+        let importTrip = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: button.frame.midX, dy: button.frame.midY))
+        let preview = app.navigationBars["Import Preview"]
+        for (round, choice) in ["Cancel", "Import", "Replace Trip", "Cancel"].enumerated() {
+            let step = "round \(round + 1), \(choice)"
+            importTrip.tap()
+            XCTAssertTrue(preview.waitForExistence(timeout: 20), step)
+            let start = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 600)),
+                        withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertFalse(preview.waitForNonExistence(timeout: 3), "\(step): a swipe must not hide a pending import")
+            let control = app.buttons[choice].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 5), step)
+            control.tap()
+            if choice == "Replace Trip" {
+                let alert = app.alerts["Replace Existing Trip?"]
+                XCTAssertTrue(alert.waitForExistence(timeout: 5), step)
+                alert.buttons["Replace Trip"].tap()
+            }
+            XCTAssertTrue(preview.waitForNonExistence(timeout: 20), step)
+            XCTAssertTrue(app.staticTexts["Imports requested: \(round + 1)"].waitForExistence(timeout: 5), step)
+        }
+    }
+
+    /// CrewAccess freezes when the page is not told it has focus again, so tapping the page afterwards
+    /// proves nothing here: only the page's own `focus` count shows that the handoff happened.
+    func test_pageRegainsFocusOnceAfterThePopupIsClosedOrSwipedAway() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_LOGGED_OUT_VERIFIED", "UITEST_LOCAL_BROWSER_IMPORT", "UITEST_LAYOUT_POPUP"]
+        app.launch()
+        let parent = app.buttons["Parent interaction"]
+        XCTAssertTrue(parent.waitForExistence(timeout: 15))
+        parent.tap()
+
+        let counter = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Page focus events: ")
+        ).firstMatch
+        let popupBar = app.navigationBars["Print Preview"]
+        for (round, swipes) in [false, true, true, false].enumerated() {
+            XCTAssertTrue(counter.waitForExistence(timeout: 5))
+            let before = Int(counter.label.split(separator: " ").last ?? "") ?? -1
+            app.buttons["Open layout popup"].tap()
+            XCTAssertTrue(popupBar.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["Close report"].waitForExistence(timeout: 10))
+            if swipes {
+                let start = popupBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 600)),
+                            withVelocity: .fast, thenHoldForDuration: 0)
+            } else {
+                popupBar.buttons["Close"].tap()
+            }
+            XCTAssertTrue(popupBar.waitForNonExistence(timeout: 10))
+            let how = "round \(round + 1), \(swipes ? "swipe" : "Close")"
+            XCTAssertTrue(app.staticTexts["Page focus events: \(before + 1)"].waitForExistence(timeout: 5), how)
+            parent.tap()
+            XCTAssertTrue(app.staticTexts["Parent clicks: \(round + 2)"].waitForExistence(timeout: 5), how)
+            XCTAssertTrue(app.staticTexts["Page focus events: \(before + 1)"].exists, "\(how): only one handoff")
         }
     }
 }

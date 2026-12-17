@@ -63,6 +63,7 @@ struct RootTabView: View {
                             calendarPopupTripID: $selectedCalendarTripID, timelineScrollTrigger: $rosterScrollTrigger,
                             calendarPresentation: calendarPresentation.state, timelineWidthFraction: RosterLayoutPolicy.expandedPhoneTimelineFraction,
                             calendarPreviousBidPeriodCount: RosterLayoutPolicy.expandedPhonePreviousBidPeriodCount,
+                            emphasizesDarkCalendarBoundaries: true,
                             onOpenDetail: { detail in
                                 guard rosterDetailSelection == nil else { return }
                                 rosterDetailSelection = detail

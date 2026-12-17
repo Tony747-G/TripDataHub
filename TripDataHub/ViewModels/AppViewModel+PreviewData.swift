@@ -583,7 +583,10 @@ enum BrowserImportUITestFixture {
         guard ProcessInfo.processInfo.arguments.contains("UITEST_LAYOUT_POPUP") else { return "" }
         return #"""
         <button onclick="openLayoutPopup()">Open layout popup</button>
-        <script>function openLayoutPopup(){const w=window.open('about:blank','TDHLayoutPopup');
+        <p id="focusCounter">Page focus events: 0</p>
+        <script>var focusEvents=0;window.addEventListener('focus',e=>{if(e.target!==window)return;focusEvents++;
+        document.getElementById('focusCounter').textContent='Page focus events: '+focusEvents;});
+        function openLayoutPopup(){const w=window.open('about:blank','TDHLayoutPopup');
         w.document.open();w.document.write('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{color-scheme:light dark}body{font:18px -apple-system;margin:0;padding:12px;box-sizing:border-box;border:2px solid #2784da}button{font:inherit;min-height:44px}</style><body><h1>Layout report popup</h1><p id="initial"></p><p id="size"></p><button onclick="window.close()">Close report</button></body>');w.document.close();
         w.document.getElementById('initial').textContent='Initial popup viewport: '+w.innerWidth+' × '+w.innerHeight;
         function paint(){if(w.document.getElementById('size'))w.document.getElementById('size').textContent='Popup viewport: '+w.innerWidth+' × '+w.innerHeight;}
@@ -591,25 +594,40 @@ enum BrowserImportUITestFixture {
         """#
     }
 
+    private static var distinctTripControls: String {
+        guard ProcessInfo.processInfo.arguments.contains("UITEST_BROWSER_DISTINCT_TRIPS") else { return "" }
+        return """
+        <p><button onclick="makePDF(0)">Import Trip A</button>
+        <button onclick="makePDF(1)">Import Trip B</button>
+        <button onclick="makePDF(2)">Import Trip C</button></p>
+        <p id="scrollCounter">Scroll clicks: 0</p>
+        <div style="height:1200px">Synthetic scroll content</div>
+        <button onclick="scrollClicks++;document.getElementById('scrollCounter').textContent='Scroll clicks: '+scrollClicks">Bottom interaction</button>
+        <a href="#top">Return to top</a>
+        """
+    }
+
     static var html: String? {
         guard usesLocalServices else { return nil }
         return #"""
         <!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html{color-scheme:light dark}body{font:18px -apple-system;margin:0;padding:12px;box-sizing:border-box;border:2px solid #2784da;min-height:100vh}button{font:inherit;min-height:44px;padding:10px;max-width:100%}h1{font-size:22px}p{overflow-wrap:anywhere}</style>
-        <body><h1>Synthetic CrewAccess Roster</h1>
+        <body id="top"><h1>Synthetic CrewAccess Roster</h1>
         <button onclick="clicks++;document.getElementById('counter').textContent='Parent clicks: '+clicks">Parent interaction</button>
         <p id="counter">Parent clicks: 0</p>
         <button onclick="makePDF()">Import synthetic trip</button><p id="run">Imports requested: 0</p>
         <p id="viewport"></p><script>
-        var clicks=0,runs=0;
+        var clicks=0,runs=0,scrollClicks=0;
         var pdf="JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA3OTIgNjEyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvQ291cmllciA+PgplbmRvYmoKNSAwIG9iago8PCAvTGVuZ3RoIDIzOTIgPj4Kc3RyZWFtCkJUCi9GMSA4IFRmCjEwIFRMCjM2IDU3MCBUZAooVHJpcERhdGFIdWIgQXBwIFJldmlldyBTYW1wbGUpIFRqClQqCigpIFRqClQqCihUcmlwIEluZm9ybWF0aW9uKSBUagpUKgooRGF0ZTogICAgICAgICAxNEp1bjIwMjYpIFRqClQqCigpIFRqClQqCihUcmlwIElkOiBBMDAwMDEgMTRKdW4yMDI2KSBUagpUKgooRGF5ICAgICAgICAgICAgIEZsaWdodCAgICAgICAgICAgRGVwYXJ0dXJlLUFycml2YWwgICAgICAgICAgICAgICAgICAgICAgICAgICAgU3RhcnQgICAgICAgICAgICAgICBTdGFydFwoTFRcKSAgICAgICAgICAgIEVuZCAgICAgICAgICAgIEVuZFwoTFRcKSAgIEJsb2NrIEEvQyBDbnggUE5SIERIIFJlbWFyaykgVGoKVCoKKCAgICAgICAgICAgICAgICBEdXR5IHN0YXJ0ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDEyOjAwICAgICAgICAgICAgICAgMDQ6MDApIFRqClQqCigxIFN1ICAgICAgICAgICAgMDAxICAgICAgICAgICAgICBBTkMtQ1ZHICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAxMzowMCAgICAgICAgICAgICAgIDA1OjAwICAgICAgICAgICAgICAgIDE5OjAwICAgICAgICAgIDE1OjAwICAgICAwNjowMCAgIDc0NykgVGoKVCoKKCAgICAgICAgICAgICAgICBEdXR5IGVuZCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMTk6MzAgICAgICAgICAgMTU6MzApIFRqClQqCihEdXR5IHRvdGFscyAgICAgVGltZTogNzozMCAgICAgICBCbG9jazogNjowMCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBSZXN0OiAxNDozMCkgVGoKVCoKKEhvdGVsIGRldGFpbHMgICBTdGF0dXM6IEJPT0tFRCAgIEhvdGVsOiBIb2xpZGF5IElubiAgICAgICAgICAgICAgICAgICAgICAgICAgIEhvdGVsIFRyYW5zcG9ydDopIFRqClQqCiggICAgICAgICAgICAgICAgRHV0eSBzdGFydCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAwOTowMCAgICAgICAgICAgICAgIDA1OjAwKSBUagpUKgooMiBNbyAgICAgICAgICAgIDAwMiAgICAgICAgICAgICAgQ1ZHLUhORCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMTA6MDAgICAgICAgICAgICAgICAwNjowMCAgICAgICAgICAgICAgICAyMjowMCAgICAgICAgICAwNzowMCAgICAgMTI6MDAgICA3NDcpIFRqClQqCiggICAgICAgICAgICAgICAgRHV0eSBlbmQgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDIyOjMwICAgICAgICAgIDA3OjMwKSBUagpUKgooRHV0eSB0b3RhbHMgICAgIFRpbWU6IDEzOjMwICAgICAgQmxvY2s6IDEyOjAwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgUmVzdDogMjQ6MzApIFRqClQqCihIb3RlbCBkZXRhaWxzICAgU3RhdHVzOiBCT09LRUQgICBIb3RlbDogVG9reXUgSGFuZWRhICAgICAgICAgICAgICAgICAgICAgICAgICBIb3RlbCBUcmFuc3BvcnQ6KSBUagpUKgooICAgICAgICAgICAgICAgIER1dHkgc3RhcnQgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMjM6MDAgICAgICAgICAgICAgICAwODowMCkgVGoKVCoKKDMgV2UgICAgICAgICAgICBESCA1WDAwMyAgICAgICAgIEhORC1BTkMgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDAwOjMwICAgICAgICAgICAgICAgMDk6MzAgICAgICAgICAgICAgICAgMDk6MzAgICAgICAgICAgMDE6MzAgICAgIDA5OjAwICAgNzQ3KSBUagpUKgooICAgICAgICAgICAgICAgIER1dHkgZW5kICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAxMDowMCAgICAgICAgICAwMjowMCkgVGoKVCoKKER1dHkgdG90YWxzICAgICBUaW1lOiAxMTowMCAgICAgIEJsb2NrOiA5OjAwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIFJlc3Q6KSBUagpUKgooQ3JldyBvbiB0cmlwIC0gXCgwXCkpIFRqClQqCihQb3MgU2VuaW9yaXR5IENyZXcgSUQgICAgTmFtZSkgVGoKVCoKKE5vIGNyZXcgYXNzaWduZWQgZm9yIHRoaXMgc2FtcGxlLiBHRU1TIElEIGFuZCBOYW1lOiBOb25lKSBUagpUKgooQ3JlYXRlZCAxNEp1bjIwMjYgMDA6MDAgXChVVENcKSBieSBUcmlwRGF0YUh1YikgVGoKVCoKKCkgVGoKVCoKKFRoaXMgUERGIGlzIHN5bnRoZXRpYyBzYW1wbGUgZGF0YSBmb3IgQXBwIFN0b3JlIFJldmlldyBvbmx5LikgVGoKVCoKRVQKZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA2NCAwMDAwMCBuIAowMDAwMDAwMTIxIDAwMDAwIG4gCjAwMDAwMDAyNDcgMDAwMDAgbiAKMDAwMDAwMDMxNSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjI3NTkKJSVFT0YK";
         function showViewport(){document.getElementById('viewport').textContent='Viewport: '+window.innerWidth+' × '+window.innerHeight;}
         window.addEventListener('resize',showViewport);showViewport();
-        function makePDF(){runs++;document.getElementById('run').textContent='Imports requested: '+runs;
-        const bytes=Uint8Array.from(atob(pdf),c=>c.charCodeAt(0));
+        function makePDF(tripIndex=0){runs++;document.getElementById('run').textContent='Imports requested: '+runs;
+        const raw=atob(pdf).replaceAll('A00001',['A00001','B00002','C00003'][tripIndex])
+          .replaceAll('14Jun2026',['14Jun2026','21Jun2026','28Jun2026'][tripIndex]);
+        const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
         const blob=new Blob([bytes,'\n% tdh-local-import-\#(sessionID)-'+runs],{type:'application/pdf'});
         window.reportWindow=window.open(URL.createObjectURL(blob),'TDHReport');}
-        </script>\#(popupControl)</body></html>
+        </script>\#(popupControl)\#(distinctTripControls)</body></html>
         """#
     }
 }

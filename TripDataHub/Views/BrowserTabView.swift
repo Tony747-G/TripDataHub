@@ -65,11 +65,18 @@ struct BrowserTabView: View {
             } message: {
                 Text(browserViewModel.errorMessage ?? "")
             }
+            // The popup sheet can be gone before the popup itself is released (a swipe, or a slow close
+            // under the error alert), so its onDismiss alone can be too early.
+            .onChange(of: browserViewModel.popupWebView == nil && browserViewModel.errorMessage == nil) { _, isClear in
+                if isClear { browserViewModel.handOffFocusToMainPage() }
+            }
             // Zscaler Print ポップアップシート
             .sheet(isPresented: Binding(
                 get: { browserViewModel.popupWebView != nil },
                 set: { if !$0 { browserViewModel.teardownPopups() } }
-            )) {
+            ), onDismiss: {
+                browserViewModel.handOffFocusToMainPage()
+            }) {
                 if let popupWV = browserViewModel.popupWebView {
                     BrowserPopupSheet(webView: popupWV, viewModel: browserViewModel) {
                         browserViewModel.teardownPopups()
@@ -81,13 +88,15 @@ struct BrowserTabView: View {
             // AppViewModel への参照を注入
             browserViewModel.appViewModel = appViewModel
         }
-        .onChange(of: appViewModel.pendingImport?.id) { _, newValue in
+        .onChange(of: appViewModel.pendingImport?.id) { oldValue, newValue in
             showingImportPreview = ImportPreviewPresentationPolicy.browserPreviewIsPresented(
                 pendingImportID: newValue,
                 presentsImportPreview: presentsImportPreview
             )
         }
-            .sheet(isPresented: $showingImportPreview) {
+            .sheet(isPresented: $showingImportPreview, onDismiss: {
+                browserViewModel.handOffFocusToMainPage()
+            }) {
             NavigationStack { ImportPreviewView() }
                 .environmentObject(appViewModel)
         }
@@ -161,6 +170,7 @@ struct BrowserTabView: View {
             .accessibilityLabel("Reset Browser")
         }
     }
+
 
     private func resetBrowser() {
         isResettingBrowser = true

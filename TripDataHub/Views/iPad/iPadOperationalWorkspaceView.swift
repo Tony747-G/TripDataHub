@@ -47,6 +47,7 @@ struct RosterContentView: View {
     let calendarPresentation: CalendarPresentationState
     var timelineWidthFraction: CGFloat = RosterLayoutPolicy.standardTimelineFraction
     var calendarPreviousBidPeriodCount: Int = 1
+    var emphasizesDarkCalendarBoundaries = false
     let onOpenDetail: (RosterDetailSelection) -> Void
 
     var body: some View {
@@ -66,7 +67,8 @@ struct RosterContentView: View {
                     selectedTripID: $calendarPopupTripID,
                     selectedBidPeriodID: $selectedBidPeriodID,
                     presentationState: calendarPresentation,
-                    previousBidPeriodCount: calendarPreviousBidPeriodCount, onOpenDetail: onOpenDetail
+                    previousBidPeriodCount: calendarPreviousBidPeriodCount,
+                    emphasizesDarkBoundaries: emphasizesDarkCalendarBoundaries, onOpenDetail: onOpenDetail
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -164,6 +166,7 @@ struct IPadOperationalWorkspaceView: View {
         .modifier(RosterDetailPresentation(selection: $rosterDetailSelection))
 #if DEBUG
         .onAppear {
+            if BrowserImportUITestFixture.isEnabled { showingBrowser = true }
             if NativeLayoutUITestFixture.isEnabled {
                 switch NativeLayoutUITestFixture.screen {
                 case "menu": menuExpanded = true

@@ -54,7 +54,11 @@ final class BrowserViewModel {
     // MARK: - 公開状態
 
     var webView: WKWebView?
-    var popupWebView: WKWebView?
+    var popupWebView: WKWebView? {
+        didSet {
+            if popupWebView != nil { pageAwaitingFocus = webView }
+        }
+    }
     var currentURL: String = ""
     var isLoading: Bool = false
     var statusMessage: String = "Open CrewAccess and import a trip"
@@ -77,6 +81,9 @@ final class BrowserViewModel {
     /// bounded sampling schedules are Coordinator-owned, and a cancelled import must not leave one
     /// of them running behind a dismissed alert.
     @ObservationIgnored var requestAutoPrintCancel: (@MainActor () -> Void)?
+
+    /// The main page a popup took focus from, until focus has been handed back to it.
+    @ObservationIgnored private weak var pageAwaitingFocus: WKWebView?
 
     // MARK: - AppViewModel への参照
 
@@ -183,7 +190,46 @@ final class BrowserViewModel {
         requestPopupTeardown?()
     }
 
+    /// Gives focus back to the main page once nothing covers it any more. Safe to call early or more
+    /// than once: every call checks everything again, and one popup earns at most one handoff.
+    ///
+    /// CrewAccess sends nothing to a page that has not reported focus since a popup took it, so the
+    /// page looks frozen. WebKit keeps a page under a sheet marked as focused, so neither closing the
+    /// popup nor tapping the page reports it. Ending focus first makes restoring it a real change.
+    /// WebKit drops that change while another presentation is up, so the handoff then stays pending.
+    @discardableResult
+    func handOffFocusToMainPage() -> Bool {
+        guard let page = pageAwaitingFocus else { return false }
+        guard page === webView else {
+            pageAwaitingFocus = nil
+            return false
+        }
+        guard popupWebView == nil,
+              let window = page.window,
+              let owner = page.owningViewController
+        else { return false }
+        if let cover = owner.presentedViewController {
+            // A swiped-down sheet is still leaving when SwiftUI reports its dismissal.
+            if cover.isBeingDismissed {
+                cover.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.handOffFocusToMainPage()
+                }
+            }
+            return false
+        }
+
+        pageAwaitingFocus = nil
+        // If the user has moved to another control, leave focus there. That control taking focus sent
+        // the page a real `blur`, so focusing the page later does send it `focus`.
+        if let responder = window.firstResponderDescendant, !responder.isDescendant(of: page) {
+            return false
+        }
+        page.endEditing(true)
+        return page.becomeFirstResponder()
+    }
+
     func prepareForBrowserReset() {
+        pageAwaitingFocus = nil
         webView?.stopLoading()
         teardownPopups()
         webView = nil
@@ -191,5 +237,24 @@ final class BrowserViewModel {
         isLoading = true
         errorMessage = nil
         statusMessage = "Resetting browser..."
+    }
+}
+
+private extension UIView {
+    var owningViewController: UIViewController? {
+        var responder: UIResponder? = next
+        while let current = responder {
+            if let controller = current as? UIViewController { return controller }
+            responder = current.next
+        }
+        return nil
+    }
+
+    var firstResponderDescendant: UIView? {
+        if isFirstResponder { return self }
+        for subview in subviews {
+            if let responder = subview.firstResponderDescendant { return responder }
+        }
+        return nil
     }
 }

@@ -46,6 +46,8 @@
 
 popup の focus 取得（`:334`）は **popup identity ごとに 1 回だけ**。`hasCompletedNavigation && attached && visible && !isResolved && !isFirstResponder` を全部満たしたときに `becomeFirstResponder()` を 1 回。失敗は log のみ。**この「identity ごとに 1 回、fail-closed、retry しない」形が、本件 auto-print guard の設計の手本になる。**
 
+**承認済みの例外（2026-12-15）:** popup または Import Preview が閉じた後、`BrowserViewModel.handOffFocusToMainPage()` が、popup に focus を奪われた main page へ 1 回だけ focus を返す。native の `endEditing` → `becomeFirstResponder` のみを使う。JavaScript の `window.focus()`、固定待ち、reload、browser 再生成は引き続き禁止。理由: sheet の下の page は WebKit 上 focused のままなので focus event が届かず、CrewAccess が画面を送らなくなる（操作不能に見える）。sheet の `onDismiss` は popup の解放より先に来ることがある（下スワイプ、error alert 中の遅い close）ため、popup が解放され error が消えた時点でも要求する。sheet がまだ退場中なら UIKit の transition 完了を待ち、全条件を確認し直す。
+
 teardown（`closePopups()` `:859`）は generation 方式で、実行中の再入は coalesce される（`activePopupTeardownGeneration != nil` → 即 return）。各 popup に `window.close()` を投げ、750ms timeout で `finalizePopupTeardown`。成功パス（`finishPDFProcessing` `:843`）も失敗パス（`failPDFProcessing` `:851`）も必ずここを通る。
 
 ### 1.3 didFinish → import preview までの経路

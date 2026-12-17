@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BFD140000000000000000001 /* BrowserFreezeDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFD140000000000000000002 /* BrowserFreezeDiagnostics.swift */; };
 		014924D1545F5ED7E32BA50D /* NextReportWindowBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC24A3084F1CB77216493907 /* NextReportWindowBuilder.swift */; };
 		02678AEFB91776DEE081517B /* FlightOperationalState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367049451DCFD54BDE387B26 /* FlightOperationalState.swift */; };
 		0286C7D60F7772DFCFDB8797 /* BrowserViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B42AD5BA433A2A0FD44B41D5 /* BrowserViewModel.swift */; };
@@ -176,6 +177,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		BFD140000000000000000002 /* BrowserFreezeDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserFreezeDiagnostics.swift; sourceTree = "<group>"; };
 		017B59184D43560660A043DF /* ImportFingerprintLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportFingerprintLedgerTests.swift; sourceTree = "<group>"; };
 		022B7246751D741B1792AE69 /* ScheduleTimelineRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleTimelineRendererView.swift; sourceTree = "<group>"; };
 		0280B0ED64CBF38F6C06B873 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -376,6 +378,7 @@
 		8E1D8F615703F82B2B79E175 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				BFD140000000000000000002 /* BrowserFreezeDiagnostics.swift */,
 				24F3AE1A0D7CD7D7B5816484 /* AdminSections.swift */,
 				BEA20E261C3699D0271304A1 /* BrowserTabView.swift */,
 				915C9CB6A4D2781EE5230B0C /* BrowserWebView.swift */,
@@ -815,6 +818,7 @@
 				1322F51E683F63D579467CC2 /* BrowserTabView.swift in Sources */,
 				0286C7D60F7772DFCFDB8797 /* BrowserViewModel.swift in Sources */,
 				3B9167DA193C6012D96B3376 /* BrowserWebView.swift in Sources */,
+				BFD140000000000000000001 /* BrowserFreezeDiagnostics.swift in Sources */,
 				D7CF5354C3F636A38CCA3C27 /* CalendarModels.swift in Sources */,
 				6EC416FDFC26261153D10DD5 /* CalendarSupport.swift in Sources */,
 				C5194577FDCCA8F6FD89109E /* CrewAccessImportCloudKitService.swift in Sources */,
@@ -917,7 +921,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = TripDataCountdownWidgetExtension/TripDataCountdownWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 95;
 				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataCountdownWidgetExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -939,7 +943,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = TripDataShareActionExtension/TripDataShareActionExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 95;
 				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataShareActionExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -961,7 +965,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = TripDataShareActionExtension/TripDataShareActionExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 95;
 				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataShareActionExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1041,7 +1045,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = TripDataCountdownWidgetExtension/TripDataCountdownWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 95;
 				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				INFOPLIST_FILE = TripDataCountdownWidgetExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1085,7 +1089,7 @@
 				CODE_SIGN_ENTITLEMENTS = TripDataHub/TripDataHubDevelopment.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 95;
 				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TripDataHub/Info.plist;
@@ -1210,7 +1214,7 @@
 				CODE_SIGN_ENTITLEMENTS = TripDataHub/TripDataHub.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 92;
+				CURRENT_PROJECT_VERSION = 95;
 				DEVELOPMENT_TEAM = 54WZM2U9MK;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = TripDataHub/Info.plist;

@@ -239,6 +239,78 @@ canonical fixture（`DEBUG-ANC-ICN-ANC` / `STD = now + 5h`）を変更せず、D
 
 ---
 
+## F-10. Browser status remains preview-ready after review ends
+
+**状態**: `open` — minor UI defect; implementation deferred. Reported on physical Duo,
+diagnostic 1.4.0 (94.2), 2026-12-15. Separate from the Browser interaction freeze addressed in Build 95.
+
+**Observed**: after ordinary Import Preview Cancel, the bottom Browser label still reads
+`✅ PDF imported — please review the content`, although pending import is nil, native Preview
+dismissal completed, and PDF/retry/loading-cover flags are false.
+
+**Source**: `BrowserViewModel.handlePDFData` sets `statusMessage` on `.previewReady` (PDF staged for
+review, not Trip commit). Ordinary Cancel calls `AppViewModel.discardPendingImport`, which updates
+`crewAccessImportMessage`; the Browser renders its separate `statusMessage`. Successful confirmation
+also clears pending state without a Browser-label reset. Historical Replace label text was not
+directly captured. `cancelIncompleteImport()` is a different error-alert path. No status-string-driven
+hit-testing, scrolling or processing gate was found.
+
+**Expected behavior when separately addressed**: after the owning Preview ends, Browser copy reflects
+cancellation/completion or a neutral page state rather than requesting review of a nonexistent draft.
+An older callback must not overwrite a newer Preview/navigation message. Keep shared phone/iPad
+surfaces consistent and avoid changing import, persistence or interaction semantics.
+
+**Why deferred**: the missing message reset is confirmed, but has no demonstrated causal link to the
+freeze. Do not mix a label correction into the popup/Preview discrimination experiment or claim it
+restores interaction. No production implementation is authorized by this tracking entry.
+
+**Re-evaluation**: separate minor-UI review after the diagnostic experiment's scope/results are settled.
+F-5 is related broader readiness-state context; this entry does not authorize a state-machine redesign.
+See `CREWACCESS_BROWSER_DIAGNOSTICS.md` and the preserved December 15 physical Cancel evidence.
+
+---
+
+## F-11. PDF error alert can disappear by itself
+
+**状態**: `open` — minor UI defect; not part of the CrewAccess focus handoff. Observed on Simulators only,
+2026-12-16 (Duo, iPhone and iPad, synthetic pages).
+
+**Observed**: when a PDF fails and the report popup takes about 0.5 s or more to close, the Browser's "Error" alert
+appears and then goes away after about half a second without a tap. `errorMessage` is cleared, so the user may not
+get to read the message. With a faster close the alert stays until OK. Popup closes recorded on real pages took at
+most 72 ms, so this should be rare.
+
+**Not caused by the focus handoff**: the same thing happens on Duo with the handoff switched off (closes of 700 ms
+and 2000 ms). The committed baseline was not tested separately.
+
+**Likely area, not confirmed**: the "Error" `.alert` and the popup `.sheet` are attached to the same content in
+`BrowserTabView`, and the failure path sets `errorMessage` while the popup is still being released.
+
+**Expected behavior when separately addressed**: the alert stays until the user dismisses it, whatever the popup's
+close time. Recheck the focus handoff afterwards, because it also depends on when `errorMessage` is cleared.
+
+**Re-evaluation**: separate minor-UI review. No implementation is authorized by this entry.
+
+---
+
+## F-12. Swiping Import Preview away left its import pending
+
+**状態**: `fixed in 1.4.0 (95); physical 94.3 acceptance and TestFlight 95 installation confirmed by Tony` (approved by Tony 2026-12-16) — separate from the CrewAccess browser freeze and from the focus handoff.
+
+**Observed**: swiping the Import Preview down hid it without ending its import. Every later import was then refused
+with "Import skipped (another preview is active)" until the Browser was closed. Seen in a signed-in CrewAccess run on
+Simulator, and on Duo, iPhone and iPad with synthetic pages. Committed HEAD `23436f0` does the same.
+
+**Not the browser freeze**: the page kept focus and accepted scrolling and taps throughout.
+
+**Cause**: the sheet's visibility and `pendingImport` are separate state. Cancel clears both; a swipe cleared only
+the first.
+
+**Change**: `ImportPreviewView` blocks interactive dismissal while `pendingImport` is set, so the user chooses Import,
+Replace or Cancel. Regression test: `test_pendingPreviewCannotBeSwipedAwayAndEveryExplicitChoiceStillWorks`.
+
+---
+
 ## 未 commit の docs 差分について
 
 `DEVICE_VERIFICATION_CHECKLIST.md`（commit 3 に既収録）への期待値修正と、本ファイル・`SWE_INSTRUCTION_PRIORITY2_SIMULATOR_TRIAGE.md` の新規追加は、**Priority 2 の実機検証結果を反映してから docs-only commit にまとめる**（2026-08-17 Tony 判断）。

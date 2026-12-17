@@ -1084,6 +1084,253 @@ final class BrowserPopupLifecycleTests: XCTestCase {
     }
 }
 
+/// Responder calls can succeed while WebKit tells the page nothing, so these tests judge the handoff
+/// by the focus events a real page receives.
+@MainActor
+final class BrowserFocusHandoffTests: XCTestCase {
+    private struct PageDidNotLoad: Error {}
+
+    private var window: UIWindow!
+    private var browser: UIViewController!
+    private var viewModel: BrowserViewModel!
+    private var page: WKWebView!
+
+    override func setUp() async throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        window = UIWindow(windowScene: scene)
+        browser = UIViewController()
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        viewModel = BrowserViewModel()
+        page = try await makePage()
+        viewModel.webView = page
+        page.becomeFirstResponder()
+    }
+
+    override func tearDown() async throws {
+        browser.presentedViewController?.dismiss(animated: false)
+        window.isHidden = true
+        window = nil
+    }
+
+    func test_closedPopupReportsFocusToThePageExactlyOnce() async throws {
+        try await openAndClosePopup()
+        try await clearEvents()
+
+        XCTAssertTrue(viewModel.handOffFocusToMainPage())
+        let received = try await waitForFocusEvent()
+        XCTAssertEqual(received.last, "focus")
+        XCTAssertTrue(received.contains("blur"), "focus must end first or WebKit reports nothing")
+
+        XCTAssertFalse(viewModel.handOffFocusToMainPage(), "one popup earns one handoff")
+    }
+
+    func test_handoffWaitsForAPresentationThatOpensAsThePopupCloses() async throws {
+        try await openAndClosePopup()
+        await present(UIViewController())
+        try await clearEvents()
+
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+        let whileCovered = try await events()
+        XCTAssertEqual(whileCovered, [], "the covering presentation must be left alone")
+
+        await dismissPresented()
+        XCTAssertTrue(viewModel.handOffFocusToMainPage())
+        let afterwards = try await waitForFocusEvent()
+        XCTAssertEqual(afterwards.last, "focus")
+    }
+
+    func test_successorPopupKeepsFocusUntilItClosesToo() async throws {
+        try await openAndClosePopup()
+        viewModel.popupWebView = WKWebView()
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+
+        viewModel.popupWebView = nil
+        XCTAssertTrue(viewModel.handOffFocusToMainPage())
+    }
+
+    func test_resetBrowserSessionNeverReceivesTheOldHandoff() async throws {
+        try await openAndClosePopup()
+        viewModel.prepareForBrowserReset()
+        let replacement = try await makePage()
+        viewModel.webView = replacement
+
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+        let received = try await events(in: replacement)
+        XCTAssertEqual(received, [])
+    }
+
+    func test_replacedPageDiscardsTheHandoffForGood() async throws {
+        try await openAndClosePopup()
+        viewModel.webView = try await makePage()
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+
+        viewModel.webView = page
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+    }
+
+    func test_unrelatedControlKeepsFocus() async throws {
+        try await openAndClosePopup()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        browser.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+        XCTAssertTrue(field.isFirstResponder)
+    }
+
+    func test_previewWithoutAPopupDoesNotMoveFocus() async throws {
+        await present(UIViewController())
+        await dismissPresented()
+        try await clearEvents()
+
+        XCTAssertFalse(viewModel.handOffFocusToMainPage())
+        let received = try await events()
+        XCTAssertEqual(received, [])
+    }
+
+    func test_handoffWaitsForASheetThatIsStillLeaving() async throws {
+        try await requestHandoffWhileThePopupSheetIsLeaving()
+
+        let received = try await waitForFocusEvent()
+        XCTAssertEqual(received, ["blur", "focus"], "the handoff must finish without another request")
+    }
+
+    func test_repeatedRequestsWhileASheetIsLeavingStillGiveOneHandoff() async throws {
+        try await requestHandoffWhileThePopupSheetIsLeaving()
+        for _ in 0..<5 { XCTAssertFalse(viewModel.handOffFocusToMainPage()) }
+
+        _ = try await waitForFocusEvent()
+        let received = try await events()
+        XCTAssertEqual(received, ["blur", "focus"])
+    }
+
+    func test_waitingHandoffLeavesASuccessorPopupAlone() async throws {
+        try await requestHandoffWhileThePopupSheetIsLeaving()
+        viewModel.popupWebView = WKWebView()
+        try await waitForTheSheetToLeave()
+
+        let whileSuccessorIsOpen = try await events()
+        XCTAssertEqual(whileSuccessorIsOpen, [], "the waiting handoff must not run under a successor")
+
+        viewModel.popupWebView = nil
+        XCTAssertTrue(viewModel.handOffFocusToMainPage(), "the successor's own close still earns it")
+    }
+
+    func test_waitingHandoffNeverReachesAResetSession() async throws {
+        try await requestHandoffWhileThePopupSheetIsLeaving()
+        viewModel.prepareForBrowserReset()
+        let replacement = try await makePage()
+        viewModel.webView = replacement
+        try await waitForTheSheetToLeave()
+
+        let inOldPage = try await events()
+        let inReplacement = try await events(in: replacement)
+        XCTAssertEqual(inOldPage, [])
+        XCTAssertEqual(inReplacement, [])
+    }
+
+    func test_popupReleaseAndBothSheetDismissalsRequestTheHandoff() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("TripDataHub/Views/BrowserTabView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(source.components(separatedBy: "handOffFocusToMainPage()").count - 1, 3)
+    }
+
+    // MARK: - Helpers
+
+    private func requestHandoffWhileThePopupSheetIsLeaving() async throws {
+        let popup = WKWebView(frame: window.bounds)
+        let sheet = UIViewController()
+        sheet.view.addSubview(popup)
+        viewModel.popupWebView = popup
+        await present(sheet)
+        XCTAssertTrue(popup.becomeFirstResponder())
+        try await clearEvents()
+
+        browser.dismiss(animated: true)
+        viewModel.popupWebView = nil
+        XCTAssertEqual(browser.presentedViewController?.isBeingDismissed, true)
+        XCTAssertFalse(viewModel.handOffFocusToMainPage(), "the sheet still covers the page")
+    }
+
+    private func waitForTheSheetToLeave() async throws {
+        for _ in 0..<100 where browser.presentedViewController != nil {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertNil(browser.presentedViewController)
+    }
+
+    private func openAndClosePopup() async throws {
+        let popup = WKWebView(frame: window.bounds)
+        let sheet = UIViewController()
+        sheet.view.addSubview(popup)
+        viewModel.popupWebView = popup
+        await present(sheet)
+        XCTAssertTrue(popup.becomeFirstResponder())
+        viewModel.popupWebView = nil
+        await dismissPresented()
+    }
+
+    private func present(_ controller: UIViewController) async {
+        controller.modalPresentationStyle = .pageSheet
+        await withCheckedContinuation { done in
+            browser.present(controller, animated: true) { done.resume() }
+        }
+    }
+
+    private func dismissPresented() async {
+        await withCheckedContinuation { done in
+            browser.dismiss(animated: true) { done.resume() }
+        }
+    }
+
+    private func makePage() async throws -> WKWebView {
+        let webView = WKWebView(frame: browser.view.bounds)
+        browser.view.addSubview(webView)
+        webView.loadHTMLString(
+            """
+            <body>page<script>
+            window.received = [];
+            for (const type of ['focus', 'blur'])
+              window.addEventListener(type, e => { if (e.target === window) received.push(type); });
+            </script></body>
+            """,
+            baseURL: nil
+        )
+        for _ in 0..<100 {
+            if (try? await webView.evaluateJavaScript("Array.isArray(window.received)")) as? Bool == true {
+                return webView
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        throw PageDidNotLoad()
+    }
+
+    private func events(in webView: WKWebView? = nil) async throws -> [String] {
+        // Let any event the UI process has already sent reach the page first.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        return try await (webView ?? page).evaluateJavaScript("window.received") as? [String] ?? []
+    }
+
+    private func clearEvents() async throws {
+        _ = try await events()
+        _ = try await page.evaluateJavaScript("window.received = []; true")
+    }
+
+    private func waitForFocusEvent() async throws -> [String] {
+        for _ in 0..<10 {
+            let received = try await events()
+            if received.contains("focus") { return received }
+        }
+        return try await events()
+    }
+}
+
 
 // MARK: - CrewAccess auto-print production regressions
 //
@@ -1351,7 +1598,8 @@ final class CrewAccessAutoPrintProbeTests: XCTestCase {
             XCTAssertFalse(source.contains(banned), "production auto-print must not introduce \(banned)")
         }
 
-        // Focus workarounds remain forbidden (see the popup focus-acquisition contract).
+        // Script focus workarounds remain forbidden (see the popup focus-acquisition contract). The
+        // one approved exception is BrowserViewModel.handOffFocusToMainPage, which is native only.
         XCTAssertFalse(source.contains("window.focus()"))
         XCTAssertFalse(source.contains("document.body.focus()"))
 

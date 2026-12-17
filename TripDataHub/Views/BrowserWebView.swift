@@ -1159,6 +1159,7 @@ struct BrowserWebView: UIViewRepresentable {
         // Intentionally empty: the WebView drives its own navigation after makeUIView.
         // Reloading here would interrupt in-progress auth flows (e.g. Zscaler MFA redirects).
     }
+
 }
 
 // MARK: - Coordinator
@@ -2812,6 +2813,7 @@ extension BrowserWebView {
 
         // MARK: PDF検出 — スキームに応じて処理を分岐
 
+
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -2823,6 +2825,8 @@ extension BrowserWebView {
 
             let responseURL = navigationResponse.response.url
             let scheme = responseURL?.scheme ?? "(nil)"
+            let observation: (@MainActor (BrowserPDFDiagnosticStage) -> Void)?
+            observation = nil
 
             DispatchQueue.main.async {
                 self.viewModel.beginCrewAccessImportingPresentation()
@@ -2838,7 +2842,8 @@ extension BrowserWebView {
                     return
                 }
                 webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-                    self?.downloadPDF(from: url, cookies: cookies)
+                    observation?(.cookiesReady)
+                    self?.downloadPDF(from: url, cookies: cookies, observation: observation)
                 }
 
             case "blob":
@@ -2853,7 +2858,7 @@ extension BrowserWebView {
                 DispatchQueue.main.async {
                     self.viewModel.beginCrewAccessImportingPresentation()
                 }
-                extractBlobFromURL(urlStr, from: parentWV)
+                extractBlobFromURL(urlStr, from: parentWV, observation: observation)
 
             default:
                 decisionHandler(.allow)
@@ -2863,6 +2868,7 @@ extension BrowserWebView {
             }
         }
 
+
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -2871,7 +2877,9 @@ extension BrowserWebView {
 
         // MARK: - URLSession ダウンロード（http/https用）
 
-        private func downloadPDF(from url: URL, cookies: [HTTPCookie]) {
+        private func downloadPDF(from url: URL, cookies: [HTTPCookie],
+                                 observation: (@MainActor (BrowserPDFDiagnosticStage) -> Void)? = nil) {
+            observation?(.downloadStarted)
             DispatchQueue.main.async {
                 self.viewModel.beginCrewAccessImportingPresentation()
             }
@@ -2890,11 +2898,13 @@ extension BrowserWebView {
             URLSession(configuration: config).dataTask(with: request) { [weak self] data, response, error in
                 guard let self else { return }
                 DispatchQueue.main.async {
+                    observation?(.downloadCompleted)
                     self.handleDownloadedPDFResult(
                         data: data,
                         response: response,
                         error: error,
-                        sourceFileName: url.lastPathComponent
+                        sourceFileName: url.lastPathComponent,
+                        observation: observation
                     )
                 }
             }.resume()
@@ -2905,7 +2915,8 @@ extension BrowserWebView {
             data: Data?,
             response: URLResponse?,
             error: Error?,
-            sourceFileName: String
+            sourceFileName: String,
+            observation: (@MainActor (BrowserPDFDiagnosticStage) -> Void)? = nil
         ) {
             if let error {
                 failPDFProcessing("PDF fetch failed: \(error.localizedDescription)")
@@ -2916,12 +2927,14 @@ extension BrowserWebView {
                 failPDFProcessing("Empty response (HTTP \(status))")
                 return
             }
-            finishPDFProcessing(data, sourceFileName: sourceFileName)
+            finishPDFProcessing(data, sourceFileName: sourceFileName, observation: observation)
         }
 
         // MARK: - JavaScript blob抽出（blob: URL用）
 
-        private func extractBlobFromURL(_ urlString: String, from sourceWebView: WKWebView) {
+        private func extractBlobFromURL(_ urlString: String, from sourceWebView: WKWebView,
+                                        observation: (@MainActor (BrowserPDFDiagnosticStage) -> Void)? = nil) {
+            observation?(.blobStarted)
             let js = """
             try {
                 const resp = await fetch(blobURL);
@@ -2943,13 +2956,15 @@ extension BrowserWebView {
                                               in: nil, in: .page) { [weak self] result in
                 guard let self else { return }
                 DispatchQueue.main.async {
-                    self.handleBlobExtractionResult(result)
+                    observation?(.blobCompleted)
+                    self.handleBlobExtractionResult(result, observation: observation)
                 }
             }
         }
 
         @MainActor
-        func handleBlobExtractionResult(_ result: Result<Any, Error>) {
+        func handleBlobExtractionResult(_ result: Result<Any, Error>,
+                                        observation: (@MainActor (BrowserPDFDiagnosticStage) -> Void)? = nil) {
             switch result {
             case .success(let value):
                 guard let str = value as? String else {
@@ -2965,7 +2980,7 @@ extension BrowserWebView {
                     failPDFProcessing("Base64 decode failed (length: \(base64.count))")
                     return
                 }
-                finishPDFProcessing(data, sourceFileName: "crewaccess_trip.pdf")
+                finishPDFProcessing(data, sourceFileName: "crewaccess_trip.pdf", observation: observation)
 
             case .failure(let error):
                 failPDFProcessing("JS execution failed: \(error.localizedDescription)")
@@ -2973,15 +2988,19 @@ extension BrowserWebView {
         }
 
         @MainActor
-        private func finishPDFProcessing(_ data: Data, sourceFileName: String?) {
+        private func finishPDFProcessing(_ data: Data, sourceFileName: String?,
+                                         observation: (@MainActor (BrowserPDFDiagnosticStage) -> Void)? = nil) {
             guard !isPDFImportInFlight, !isAwaitingIncompleteImportDecision else {
+                observation?(.callbackIgnored)
                 let reason = isPDFImportInFlight ? "import-in-flight" : "awaiting-user-decision"
                 browserAutoPrintLogger.info("[AutoPrint] PDF callback ignored reason=\(reason, privacy: .public)")
                 return
             }
             isPDFImportInFlight = true
+            observation?(.importHandoff)
             pdfDataHandler(data, sourceFileName) { [weak self] result in
                 guard let self else { return }
+                observation?(.importCompleted)
                 self.isPDFImportInFlight = false
                 self.isAutoPrintRetryInFlight = false
                 switch result {
